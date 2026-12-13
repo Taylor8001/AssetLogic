@@ -1,0 +1,112 @@
+"""Opening screen for IT. Only filters and navigation live in session state."""
+
+from collections import Counter
+from datetime import date
+
+import streamlit as st
+
+from dashboard import LEVELS, UNREVIEWED, build_queue, filter_queue
+from planning import PRIORITIES, Item
+from storage import Storage
+
+
+TYPES = {"Equipment": "equipment", "Subscription": "subscription", "Purchase request": "request"}
+TYPE_LABELS = {kind: label for label, kind in TYPES.items()}
+
+
+def _clear_filters():
+    st.session_state.queue_search = ""
+    for field in ("queue_type", "queue_department", "queue_status", "queue_priority"):
+        st.session_state[field] = None
+
+
+def _choose_priority(level):
+    st.session_state.queue_priority = None if st.session_state.queue_priority == level else level
+
+
+def _open_record(item: Item):
+    if item.record_type == "equipment":
+        st.session_state.it_view = "Equipment"
+        st.session_state.inventory = "Active"
+        st.session_state.device_id = item.item_id
+    else:
+        st.session_state.it_view = "Subscriptions" if item.record_type == "subscription" else "Purchase requests"
+        st.session_state[item.record_type + "_selected"] = item.item_id
+
+
+def _priority_chart(counts, selected):
+    columns = st.columns(len(PRIORITIES))
+    for column, level in zip(columns, PRIORITIES):
+        column.button(f"{level} · {counts[level]}", key=f"show_{level}", width="stretch",
+                      type="primary" if selected == level else "secondary",
+                      on_click=_choose_priority, args=(level,))
+    st.vega_lite_chart(spec={
+        "height": 125,
+        "data": {"values": [{"Priority": p, "Records": counts[p]} for p in PRIORITIES]},
+        "mark": {"type": "bar", "cornerRadiusEnd": 4, "tooltip": True},
+        "encoding": {
+            "x": {"field": "Priority", "type": "nominal", "sort": list(PRIORITIES),
+                  "axis": {"title": None, "labelAngle": 0}},
+            "y": {"field": "Records", "type": "quantitative",
+                  "axis": {"title": None, "tickMinStep": 1},
+                  "scale": {"domain": [0, max(1, *(counts[p] for p in PRIORITIES))]}},
+            "color": {"field": "Priority", "legend": None, "type": "nominal",
+                      "scale": {"domain": list(PRIORITIES),
+                                "range": ["#B4233A", "#CC580B", "#B58105", "#2677AC", "#248275"]}},
+        },
+    }, width="stretch")
+
+
+def _table_row(entry):
+    item, review = entry.item, entry.review
+    due = entry.due or "Undated"
+    if entry.notice:
+        due += " · Notice"
+    flags = []
+    if entry.overdue:
+        flags.append("Overdue")
+    if entry.missing_price:
+        flags.append("Missing replacement price" if item.record_type == "equipment" else "Missing price")
+    return {
+        "Priority": entry.priority, "Due": due, "ID": item.item_id, "Name": item.name,
+        "Type": TYPE_LABELS[item.record_type], "Status": item.lifecycle_status,
+        "Flags": " · ".join(flags) or "—",
+        "Owner": (review.owner if review else "") or item.responsible_person or "Unassigned",
+        "Next step": (review.next_action or "—") if review else "Add IT review",
+        "IT reason": review.reason if review else "—", "Department": entry.department,
+    }
+
+
+def priority_queue(store: Storage):
+    entries = build_queue(store.queue_records(), date.today())
+    heading, clear = st.columns([5, 1], vertical_alignment="center")
+    heading.header("IT priority queue")
+    clear.button("Clear filters", key="clear_queue", on_click=_clear_filters, width="stretch")
+    search, kind, department, status, priority = st.columns([2, 1.4, 1.3, 1, 1])
+    query = search.text_input("Search", placeholder="ID or name", key="queue_search")
+    kind_label = kind.selectbox("Type", list(TYPES), index=None, placeholder="All types", key="queue_type")
+    team = department.selectbox("Department", sorted({e.department for e in entries}),
+                                index=None, placeholder="All departments", key="queue_department")
+    state = status.selectbox("Status", sorted({e.item.lifecycle_status for e in entries}),
+                             index=None, placeholder="All statuses", key="queue_status")
+    level = priority.selectbox("Priority", LEVELS, index=None, placeholder="All levels", key="queue_priority")
+
+    scoped = filter_queue(entries, search=query, record_type=TYPES.get(kind_label),
+                          department=team, status=state)
+    counts = Counter(entry.priority for entry in scoped)
+    st.caption("Select a count to filter by priority. Counts reflect the search, type, department and status.")
+    _priority_chart(counts, level)
+    matches = filter_queue(scoped, priority=level)
+    st.caption(f"Showing {len(matches)} of {len(scoped)} records · {counts[UNREVIEWED]} unreviewed "
+               "in this group · Earliest deadlines first within each priority")
+    if not matches:
+        st.info("No matching records. Change a filter or select Clear filters." if entries
+                else "No active work yet. Add a record in one of the IT registers.")
+        return
+    choices = {e.item.item_id: e.item for e in matches}
+    picker, action = st.columns([4, 1], vertical_alignment="bottom")
+    selected = picker.selectbox("Matching record", list(choices), key="queue_record",
+                                format_func=lambda key: f"{key} · {choices[key].name}")
+    action.button("Open record", key="open_record", type="primary", width="stretch",
+                  on_click=_open_record, args=(choices[selected],))
+    st.table([_table_row(entry) for entry in matches], hide_index=True, border="horizontal")

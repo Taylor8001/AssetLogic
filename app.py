@@ -4,8 +4,10 @@ from datetime import datetime
 
 import streamlit as st
 
-from planning import PlanRevision, summarize_plan
+from planning import PlanRevision
 from storage import StaleRevisionError, Storage
+from views.annual_plan import edit_selections, save_revision, select_revision, show_plan
+from views.dashboard import priority_queue
 from views.equipment import equipment_register
 from money import dollars, parse_dollars
 from views.reviews import review_register
@@ -46,8 +48,8 @@ def submit(store: Storage, displayed: PlanRevision) -> None:
     # Streamlit binds callback arguments when the button is rendered.
     try:
         store.submit_plan(displayed)
-    except StaleRevisionError:
-        st.warning("The plan changed. Nothing was submitted. Review the latest revision below.")
+    except StaleRevisionError as error:
+        st.warning(f"Nothing was submitted. {error}")
 
 
 def main():
@@ -61,8 +63,11 @@ def main():
     store = Storage()
     if role == "IT":
         registers = {"Subscriptions": "subscription", "Purchase requests": "request"}
-        page = st.radio("IT view", ["Annual plan", "Equipment", *registers],
+        page = st.radio("IT view", ["Priority queue", "Annual plan", "Equipment", *registers],
                         horizontal=True, key="it_view")
+        if page == "Priority queue":
+            priority_queue(store)
+            return
         if page == "Equipment":
             equipment_register(store)
             return
@@ -70,55 +75,48 @@ def main():
             review_register(store, registers[page])
             return
 
-    plan = store.get_plan("PLAN-2027")
+    plan, original, latest = select_revision(store, "PLAN-2027")
     if plan is None:
         st.info("PLAN-2027 is missing. Check the host database. No demo records were added.")
         return
 
-    st.header(f"{plan.year} equipment plan")
+    st.header(f"{plan.year} annual plan")
     st.caption(f"{plan.plan_id} · Revision {plan.revision} · {plan.state.capitalize()}")
     if plan.submitted_at:
         stamp = datetime.fromisoformat(plan.submitted_at)
-        st.caption(f"Submitted by IT on {stamp:%Y-%m-%d at %H:%M:%S} UTC")
+        action = "Revised" if plan.state == "revised" else "Submitted"
+        st.caption(f"{action} by IT on {stamp:%Y-%m-%d at %H:%M:%S} UTC")
     if plan.state == "submitted":
         st.success("Submitted to Finance. Awaiting a spending cap.")
     elif plan.cap_cents is not None:
-        st.info(f"Finance returned a cap of {dollars(plan.cap_cents)} for this revision.")
+        st.info(f"Finance returned a cap of {dollars(plan.cap_cents)} for revision {original.revision}.")
         if plan.returned_at:
             stamp = datetime.fromisoformat(plan.returned_at)
             st.caption(f"Returned by Finance on {stamp:%Y-%m-%d at %H:%M:%S} UTC")
         if plan.cap_reason:
             st.text(f"Finance reason: {plan.cap_reason}")
 
-    summary = summarize_plan(plan.lines, plan.year, plan.cap_cents)
-    if summary.unpriced_count:
-        st.warning("Some quotes are pending. Totals include known amounts only.")
-    required, planned, upper = st.columns(3)
-    required.metric("Required", dollars(summary.required_cents))
-    planned.metric("Planned", dollars(summary.planned_cents))
-    upper.metric("With contingencies", dollars(summary.upper_cents))
-    if plan.cap_cents is not None:
-        st.text(f"Balance after planned costs: {dollars(summary.balance_cents)}"
-                f"    |    Gap with contingencies: {dollars(summary.upper_gap_cents)}")
-    st.table([
-        {
-            "Item": line.source_id,
-            "Expense": line.expense_id,
-            "Category": line.bucket.capitalize(),
-            "Priority": line.priority,
-            "IT reason": line.reason,
-            "One-time": dollars(line.one_time_cents),
-            "Recurring": dollars(line.recurring_cents),
-        }
-        for line in plan.lines if line.year == plan.year
-    ], hide_index=True, border="horizontal")
+    if not latest:
+        st.caption("Read-only history. Select Latest to return to the current plan.")
+    editing = (latest and role == "IT" and plan.state in ("returned", "revised")
+               and st.toggle("Revise selections", key=f"revise_{plan.revision}"))
+    preview = edit_selections(store, plan) if editing else plan
+    if preview is None:
+        return
+    show_plan(preview, original, editing=editing)
 
-    if role == "Finance":
+    if not latest:
+        return
+    if editing:
+        st.caption("Saving shares the revised schedule with Finance under the existing cap.")
+        st.button("Save revision", key="save_revision", type="primary", disabled=preview == plan,
+                  on_click=save_revision, args=(store, preview))
+    elif role == "Finance":
         if plan.state == "submitted":
             finance_form(store, plan)
         else:
             st.caption("Waiting for IT to submit a new revision. Select Refresh to check again.")
-    elif plan.state in ("draft", "returned"):
+    elif plan.state in ("draft", "returned", "revised"):
         st.caption("Submit these figures as a new dated revision. Finance will set a new cap.")
         st.button(f"Submit {plan.year} plan", key="submit", type="primary",
                   on_click=submit, args=(store, plan))

@@ -1,0 +1,119 @@
+"""IT entry and review of a new purchase without a replacement asset."""
+
+from dataclasses import replace
+from datetime import date
+
+import streamlit as st
+
+from money import dollars, parse_dollars
+from purchases import DECISIONS, FREQUENCIES, KINDS, PurchaseRequest
+
+
+def _save_request(store, item, key):
+    def value(field):
+        return st.session_state[key + field]
+
+    try:
+        item = replace(item, name=value("name").strip(), department=value("department").strip())
+        target = value("target")
+        price = value("unit").strip()
+        fee = value("fee").strip()
+        period = value("frequency")
+        request = PurchaseRequest(
+            item.item_id, value("kind"), value("purpose").strip(), value("quantity"),
+            parse_dollars(price) if price else None, target.isoformat() if target else "",
+            parse_dollars(fee) if fee else (0 if period == "None" else None), period,
+        )
+        store.save_request(item, request)
+    except ValueError as error:
+        st.error(str(error))
+    else:
+        st.success("Purchase details saved. Use the IT review to record a decision.")
+
+
+def _form(store, item, request):
+    def money(amount):
+        return "" if amount is None else dollars(amount)
+
+    key = f"purchase_{item.item_id}_{item.revision}_"
+    with st.form(key + "form", enter_to_submit=False):
+        name, kind, department = st.columns(3)
+        name.text_input("Purchase name", item.name, key=key + "name")
+        kind.selectbox("Purchase type", KINDS, index=KINDS.index(request.kind) if request else 0,
+                       key=key + "kind")
+        department.text_input("Department", item.department, key=key + "department")
+        st.text_input("Purpose", request.purpose if request else "", key=key + "purpose")
+        quantity, unit, target = st.columns(3)
+        quantity.number_input("Quantity", 1, value=request.quantity if request else 1,
+                              key=key + "quantity")
+        unit.text_input("Unit price (USD)", money(request.unit_price_cents) if request else "",
+                        key=key + "unit", max_chars=32)
+        target.date_input("Target date", date.fromisoformat(request.target_date) if request else None,
+                          key=key + "target")
+        fee, frequency = st.columns(2)
+        fee.text_input("Service fee per order (USD)", money(request.service_fee_cents) if request else "",
+                       key=key + "fee", max_chars=32)
+        frequency.selectbox("Service billing", FREQUENCIES, key=key + "frequency",
+                            index=FREQUENCIES.index(request.billing_frequency) if request else 0)
+        st.caption("Service starts on the target date and bills once per order each period. "
+                   "Select None for no service. Leave a pending quote blank or enter 0 for a known zero.")
+        st.form_submit_button("Save purchase details", key="save_request", on_click=_save_request,
+                              args=(store, item, key))
+
+
+def _acquire(store, item, key):
+    day = st.session_state[key]
+    try:
+        store.acquire_request(item.item_id, item.revision, day.isoformat() if day else "")
+    except ValueError as error:
+        st.error(str(error))
+    else:
+        st.success(f"Acquisition recorded for {item.item_id}.")
+
+
+def _acquisition_panel(store, item, request):
+    if item.lifecycle_status == "Acquired":
+        st.subheader(f"Issued records · {item.purchase_date}")
+        for result in store.acquired_items(item.item_id):
+            st.text(f"{result.record_type.capitalize()} · {result.item_id} · {result.name}")
+        st.caption("The original request carries the order cost in the annual plan.")
+    elif item.lifecycle_status == "Approved":
+        key = f"acquired_on_{item.item_id}_{item.revision}"
+        with st.form(key + "_form", enter_to_submit=False):
+            st.subheader("Record acquisition")
+            if request.kind == "Equipment":
+                st.caption(f"Equipment records to create: {request.quantity}")
+            if request.kind != "Equipment" or request.billing_frequency != "None":
+                st.caption("One subscription record will cover the order.")
+            st.date_input("Acquisition date", date.fromisoformat(request.target_date), key=key)
+            st.caption("Confirm the date received. Service billing starts on this date. "
+                       "Existing plan snapshots stay unchanged.")
+            st.form_submit_button("Record acquisition", key="acquire_request", type="primary",
+                                  on_click=_acquire, args=(store, item, key))
+    else:
+        st.caption("Approval and a Finance cap do not create owned equipment.")
+
+
+def purchase_panel(store, item):
+    request = store.get_request(item.item_id, item.revision)
+    if not request:
+        st.caption("New purchase · No existing asset or replacement required.")
+        _form(store, item, None)
+        return ()
+
+    st.subheader(f"{item.lifecycle_status} · {request.kind} · {item.department}")
+    st.text(f"Purpose: {request.purpose}")
+    st.text(f"Target {request.target_date} · {request.quantity} × {dollars(request.unit_price_cents)}"
+            f" · Service per order: {dollars(request.service_fee_cents)} ({request.billing_frequency})")
+    acquired_on = item.purchase_date if item.lifecycle_status == "Acquired" else None
+    year = date.fromisoformat(acquired_on or request.target_date).year
+    purchase, service = st.columns(2)
+    purchase.metric(f"{year} one-time", dollars(request.one_time_cents))
+    service.metric(f"{year} recurring", dollars(request.recurring_cents(year, acquired_on)))
+    _acquisition_panel(store, item, request)
+    decisions = DECISIONS.get(item.lifecycle_status, ())
+    if decisions:
+        with st.expander("Edit purchase details"):
+            _form(store, item, request)
+        st.caption("Record a decision under Add IT review. Leave it blank to keep the current status.")
+    return decisions

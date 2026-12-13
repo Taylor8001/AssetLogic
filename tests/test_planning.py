@@ -3,7 +3,7 @@
 import unittest
 from dataclasses import replace
 
-from planning import Expense, summarize_plan
+from planning import Expense, revise_expense, summarize_plan
 from sample_data.p0 import p0_fixture
 
 
@@ -29,13 +29,47 @@ class PlanCalculationTests(unittest.TestCase):
         self.assertEqual(higher_cap.upper_gap_cents, 0)
         router, reserve, purchase = self.lines
         self.assertEqual(reserve.expense_id, purchase.expense_id)
-        revised = replace(self.original, revision=2, cap_cents=320_000,
-                          lines=(router, replace(purchase, year=2027)))
+        revised = revise_expense(replace(self.original, cap_cents=320_000), "L1", "planned")
+        self.assertEqual(revised.lines, (router, replace(purchase, year=2027)))
+        self.assertEqual(revise_expense(revised, "L1", "planned"), revised)
         funded = summarize_plan(revised.lines, revised.year, revised.cap_cents)
         self.assertEqual((funded.planned_cents, funded.upper_cents), (320_000, 320_000))
         self.assertEqual((funded.balance_cents, funded.upper_gap_cents), (0, 0))
         self.assertEqual(summarize_plan(revised.lines, 2028).upper_cents, 0)
         self.assertEqual(summarize_plan(self.lines, 2028).planned_cents, 120_000)
+        self.assertEqual(self.original, p0_fixture()[2])
+
+    def test_funding_preserves_scheduled_components_even_on_linked_lines(self):
+        router, reserve, purchase = self.lines
+        charges = (
+            replace(reserve, expense_id="S1", bucket="required", one_time_cents=0,
+                    recurring_cents=12_000),
+            replace(purchase, expense_id="S1", one_time_cents=0, recurring_cents=12_000),
+            replace(purchase, year=2029, one_time_cents=0, recurring_cents=None),
+        )
+        original = replace(self.original, lines=(
+            router, reserve, replace(purchase, recurring_cents=5_000), *charges,
+        ))
+        funded = revise_expense(original, "L1", "planned")
+        self.assertEqual(funded.lines, (router, replace(purchase, year=2027),
+                                        replace(purchase, one_time_cents=0, recurring_cents=5_000),
+                                        *charges))
+        self.assertEqual(summarize_plan(funded.lines, 2027).planned_cents, 332_000)
+        self.assertEqual(summarize_plan(funded.lines, 2028).planned_cents, 17_000)
+        self.assertEqual(revise_expense(funded, "L1", "planned"), funded)
+        deferred = revise_expense(funded, "L1", "defer", 2028)
+        self.assertEqual(deferred.lines, (router, original.lines[2], *charges))
+        self.assertEqual(revise_expense(deferred, "L1", "reserve", 2028).lines[-1], reserve)
+
+    def test_invalid_revision_cannot_move_billing_or_edit_a_submission(self):
+        with self.assertRaises(ValueError):
+            revise_expense(replace(self.original, state="submitted"), "L1", "planned")
+        for action, year in (("defer", 2027), ("reserve", None), ("defer", 2026)):
+            with self.assertRaises(ValueError):
+                revise_expense(self.original, "L1", action, year)
+        billing = replace(self.lines[0], one_time_cents=0, recurring_cents=5_000)
+        with self.assertRaises(ValueError):
+            revise_expense(replace(self.original, lines=(billing,)), "R1", "defer", 2028)
         self.assertEqual(self.original, p0_fixture()[2])
 
     def test_t5_caps_are_not_interchangeable(self):

@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from planning import revise_expense
 from sample_data.p0 import p0_fixture
 from storage import StaleRevisionError, Storage
 
@@ -67,6 +68,24 @@ class StorageTests(unittest.TestCase):
         Storage(self.path, seed_demo=False)
         self.assertEqual(Storage(self.path).list_items(), ())
         self.assertEqual(self.counts(), (0, 0, 0, 0))
+
+    def test_revision_keeps_return_terms_until_explicit_resubmission(self):
+        store = Storage(self.path)
+        preview = revise_expense(self.plan, "L1", "planned")
+        with self.assertRaises(ValueError):
+            store.save_revision(self.plan)
+        with self.assertRaises(StaleRevisionError):
+            store.save_revision(replace(preview, cap_cents=320_000))
+        self.assertEqual(self.counts(), (2, 2, 1, 3))
+        saved = store.save_revision(preview)
+        self.assertEqual(saved.cap_cents, self.plan.cap_cents)
+        with self.assertRaises(StaleRevisionError):
+            store.save_revision(preview)
+        request = store.submit_plan(saved)
+        self.assertEqual((request.state, request.cap_cents), ("submitted", None))
+        self.assertEqual(request.lines, saved.lines)
+        self.assertEqual(store.get_plan(saved.plan_id, 2), saved)
+        self.assertEqual(store.get_plan(saved.plan_id, 1), self.plan)
 
     def test_existing_database_gains_timestamp_without_redating_history(self):
         Storage(self.path)

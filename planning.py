@@ -1,7 +1,7 @@
 """Shared immutable records and annual calculations. All amounts are USD cents."""
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from typing import Literal
 
@@ -74,6 +74,7 @@ class Review:
     owner: str = ""
     next_action: str = ""
     deadline: str | None = None
+    request_decision: str | None = None
 
     def __post_init__(self):
         if not all(value.strip() for value in (self.review_id, self.item_id, self.reviewer, self.reason)):
@@ -98,6 +99,13 @@ class Expense:
     one_time_cents: int | None
     recurring_cents: int | None
 
+    @property
+    def has_purchase(self) -> bool:
+        """A scheduled subscription stays billing-only even after cancellation."""
+        if self.expense_id == f"SUB:{self.source_id}" and self.one_time_cents == 0:
+            return False
+        return self.one_time_cents != 0 or self.recurring_cents == 0
+
 
 @dataclass(frozen=True)
 class PlanRevision:
@@ -121,6 +129,65 @@ class PlanRevision:
             if key in seen:
                 raise ValueError("Duplicate expense in the same year")
             seen.add(key)
+
+
+def revise_expense(
+    plan: PlanRevision, expense_id: str,
+    action: Literal["required", "planned", "defer", "reserve"],
+    future_year: int | None = None,
+) -> PlanRevision:
+    """Preview a decision about one expense. Recurring charges stay in their due years."""
+    if plan.state not in ("returned", "revised") or plan.cap_cents is None:
+        raise ValueError("Wait for Finance to return a cap before revising the plan.")
+    if action not in ("required", "planned", "defer", "reserve"):
+        raise ValueError("Choose a valid planning action.")
+    moving_out = action in ("defer", "reserve")
+    if moving_out and (type(future_year) is not int or not plan.year < future_year <= 9999):
+        raise ValueError("Choose a future purchase year.")
+
+    linked = {line.year: line for line in plan.lines
+              if line.expense_id == expense_id and line.year >= plan.year}
+    current = linked.get(plan.year)
+    purchases = [line for line in linked.values() if line.has_purchase]
+    if not purchases:
+        if not current or moving_out:
+            raise ValueError("Only a one-time purchase can be deferred or reserved.")
+        linked[plan.year] = replace(current, bucket=action)
+    else:
+        future = [line for line in purchases if line.year > plan.year]
+        if len(future) > 1 or (future and current and current.has_purchase
+                               and current.bucket != "contingency"):
+            raise ValueError("Separate distinct purchases with different expense IDs.")
+        purchase = future[0] if future else current
+        # Strip only the linked purchase and its earlier reserve. Leave billing in place.
+        for line in purchases:
+            if line.recurring_cents == 0:
+                del linked[line.year]
+            else:
+                linked[line.year] = replace(line, one_time_cents=0)
+
+        target = future_year if moving_out else plan.year
+        bucket = "planned" if moving_out else action
+        billing = linked.get(target)
+        reclassifying = current and current.has_purchase and target == plan.year
+        if billing and not reclassifying and billing.bucket != bucket:
+            raise ValueError("This year already has a recurring charge in another category.")
+        linked[target] = replace(purchase, year=target, bucket=bucket,
+                                 recurring_cents=billing.recurring_cents if billing else 0)
+        if action == "reserve":
+            if plan.year in linked:
+                raise ValueError("A reserve needs a separate ID from a scheduled recurring charge.")
+            linked[plan.year] = replace(purchase, year=plan.year, bucket="contingency",
+                                        recurring_cents=0)
+
+    # Keep the positions of existing charges stable, including on repeat selections.
+    lines = []
+    for line in plan.lines:
+        if line.expense_id != expense_id or line.year < plan.year:
+            lines.append(line)
+        elif line.year in linked:
+            lines.append(linked.pop(line.year))
+    return replace(plan, lines=(*lines, *linked.values()))
 
 
 @dataclass(frozen=True)
@@ -237,3 +304,27 @@ def summarize_plan(
         unpriced_planned_count=len(unpriced["planned"]),
         unpriced_contingency_count=len(unpriced["contingency"]),
     )
+
+
+def unresolved_critical(plan: PlanRevision, summary: PlanSummary) -> tuple[str, ...]:
+    """Flag exposure without guessing which specific item gets a limited budget."""
+    issues = []
+    for line in plan.lines:
+        if line.priority != "Critical" or line.year < plan.year:
+            continue
+        label = f"{line.source_id} ({line.expense_id})"
+        if line.year > plan.year:
+            if line.has_purchase:
+                issues.append(f"{label} is deferred to {line.year}.")
+            continue
+        if None in (line.one_time_cents, line.recurring_cents):
+            issues.append(f"{label} has a pending quote.")
+        if line.bucket == "contingency":
+            issues.append(f"{label} is only reserved in {plan.year}.")
+        elif plan.cap_cents is None:
+            issues.append(f"{label} is awaiting a spending cap.")
+        elif line.bucket == "required" and summary.required_gap_cents:
+            issues.append(f"{label} needs review. The cap cannot cover all required work.")
+        elif line.bucket == "planned" and summary.planned_gap_cents:
+            issues.append(f"{label} needs review. The cap cannot cover all planned work.")
+    return tuple(issues)

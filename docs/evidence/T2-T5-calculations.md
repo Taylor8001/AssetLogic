@@ -15,18 +15,31 @@ Each row matched the [test assertions](../../tests/test_planning.py). A dash mea
 | T5 zero cap | $0 | $2,000 | $3,200 | −$2,000 | $2,000 | $2,000 | $3,200 |
 | T5 blank cap | — | $2,000 | $3,200 | — | — | — | — |
 
-**T2.** The test supplied a separate revised input with L1 planned in 2027 and no reserve or future replacement. The 2028 total was zero for that input and $1,200 for the untouched original. This verifies the arithmetic. Creating the revision through the application and checking the export remain separate checks.
+**T2.** The initial calculation check supplied a separate revised input. It now uses `revise_expense` to fund L1. The 2028 total was zero for the revised plan and $1,200 for the untouched original.
 
 **T5.** Added Critical required item SW-001 with a pending one-time quote and a confirmed zero recurring charge. The summary reported one unpriced source. The $2,000 known planned total, $3,200 known upper amount, $500 balance and $700 upper gap were all marked incomplete, as were the affected subtotals and remaining comparisons. Replacing the missing price with zero cleared the incomplete flags without changing the amounts.
+
+## Follow-up · IT revisions on December 13
+
+[Streamlit tests](../../tests/test_app.py) used separate simulated sessions with temporary SQLite files. Both roles used the same database in each case.
+
+| Check | Expected and observed |
+| --- | --- |
+| Finance returned $3,200 on revision 2 | Planned stayed at $2,000 until IT explicitly funded L1. Preview left SQLite unchanged. |
+| IT saved revision 3 | One $1,200 planned L1 in 2027. No reserve or 2028 purchase. Planned and upper both $3,200. Balance and upper gap both zero. Rerunning and a stale save left revision 3 intact. |
+| Finance refreshed and reopened | The comparison showed both totals. Revision 2 still showed the reason, submission date and time, contingency and linked future purchase. |
+| Separate billing and quote case | A $120 service bill stayed in 2028. Both roles saw a $200 known required shortfall at a $1,800 cap and an incomplete Critical amount. |
+
+The [rule tests](../../tests/test_planning.py) also kept a $50 recurring component in 2028 on the same expense ID when the purchase moved. Financial CSV and physical two-computer checks remain pending.
 
 ## Reproduce
 
 ```powershell
-.\.venv\Scripts\python.exe -B -m unittest discover -s tests -p test_planning.py -v
+.\.venv\Scripts\python.exe -B -m unittest discover -s tests -v
 ```
 
 ```text
-Ran 6 tests in 0.001s
+Ran 46 tests in 10.977s
 
 OK
 ```

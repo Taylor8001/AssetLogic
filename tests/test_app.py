@@ -31,6 +31,7 @@ class SubmissionTests(unittest.TestCase):
     def open_app(self):
         # Allow for the first cold Streamlit/table import on Windows.
         app = AppTest.from_file(str(APP), default_timeout=60).run()
+        app.radio(key="it_view").set_value("Annual plan").run()
         self.assertFalse(app.exception)
         return app
 
@@ -133,6 +134,7 @@ class SubmissionTests(unittest.TestCase):
         it.button(key="refresh").click().run()
         it.radio[0].set_value("Finance").run()
         it.radio[0].set_value("IT").run()
+        it.radio(key="it_view").set_value("Annual plan").run()
         self.assertFalse(it.exception)
         self.assertEqual([b.key for b in it.button], ["refresh"])
         self.open_app()
@@ -175,3 +177,106 @@ class SubmissionTests(unittest.TestCase):
         self.assertFalse(it.exception)
         self.assertEqual(it.metric[0].value, "$1,899.00")
         self.assertEqual(Storage(self.path).get_plan(saved.plan_id, 2), saved)
+
+    def test_t2_it_revises_finance_reads_both_and_stale_save_fails(self):
+        it, finance = self.open_app(), self.open_finance()
+        it.button(key="submit").click().run()
+        finance.button(key="refresh").click().run()
+        self.send_cap(finance, "3200", "Allow an earlier replacement")
+        original = self.store.get_plan(self.seed.plan_id)
+        self.assertEqual(original.lines, self.seed.lines)
+        it.button(key="refresh").click().run()
+        self.assertEqual(it.metric[1].value, "$2,000.00")
+        stale = self.open_app()
+        for page in (it, stale):
+            page.toggle(key="revise_2").set_value(True).run()
+            self.assertTrue(page.button(key="save_revision").disabled)
+            page.selectbox(key="decision_2_L1").select("Fund as planned").run()
+            self.assertFalse(page.exception)
+            self.assertEqual(page.metric[1].value, "$3,200.00")
+            self.assertEqual(page.metric[2].value, "$3,200.00")
+            self.assertEqual(list(page.table[1].value["Year"]), ["2027", "2028"])
+            self.assertEqual(list(page.table[1].value["Preview"])[1], "—")
+        self.assertEqual(self.store.get_plan(self.seed.plan_id), original)
+        it.button(key="save_revision").click().run()
+        self.assertFalse(it.exception)
+        it.run()
+        stale.button(key="save_revision").click().run()
+        self.assertIn("Nothing was saved", stale.warning[0].value)
+
+        reopened = Storage(self.path)
+        saved = reopened.get_plan(original.plan_id)
+        self.assertEqual((saved.revision, saved.state, saved.cap_cents), (3, "revised", 320_000))
+        self.assertEqual(saved.lines, (original.lines[0], replace(original.lines[2], year=2027)))
+        self.assertEqual(reopened.get_plan(original.plan_id, 2), original)
+        finance.button(key="refresh").click().run()
+        for page in (finance, self.open_finance()):
+            self.assertFalse(page.exception)
+            self.assertIn("Revision 3 · Revised", page.caption[0].value)
+            self.assertIn("Revised by IT", page.caption[1].value)
+            self.assertIn("revision 2", page.info[0].value)
+            self.assertIn("$0.00", page.text[1].value)
+            totals = page.table[0].value.set_index("Measure")
+            self.assertEqual(totals.loc["Planned", "Original · Revision 2"], "$2,000.00")
+            self.assertEqual(totals.loc["Planned", "Revision 3"], "$3,200.00")
+            page.selectbox(key="plan_history").select("Revision 2 · Returned").run()
+            self.assertFalse(page.exception)
+            self.assertIn("Submitted by IT", page.caption[1].value)
+            self.assertIn(original.cap_reason, page.text[0].value)
+            self.assertEqual(list(page.table[0].value["Category"]), ["Required", "Contingency"])
+            self.assertEqual(list(page.table[1].value["Expense"]), ["L1"])
+            self.assertEqual([button.key for button in page.button], ["refresh"])
+            self.assertFalse(page.toggle)
+
+    def test_defer_reserve_and_reclassify_critical_across_revisions(self):
+        it = self.open_app()
+        for revision, choice in enumerate(("Defer", "Reserve", "Fund as planned", "Required"), 1):
+            it.toggle(key=f"revise_{revision}").set_value(True).run()
+            it.selectbox(key=f"decision_{revision}_R1").select(choice).run()
+            if choice in ("Defer", "Reserve"):
+                it.number_input[0].set_value(2029).run()
+                self.assertIn("RTR-001 (R1) is deferred to 2029", it.warning[0].value)
+                if choice == "Reserve":
+                    self.assertIn("only reserved", it.warning[0].value)
+            else:
+                self.assertFalse(it.warning)
+            it.button(key="save_revision").click().run()
+            self.assertFalse(it.exception)
+            self.assertIn("revision 1", it.info[0].value)
+            current = self.store.get_plan(self.seed.plan_id)
+            self.assertEqual(current.revision, revision + 1)
+            router = [line for line in current.lines if line.expense_id == "R1"]
+            self.assertTrue(all(line.priority == "Critical" for line in router))
+            self.assertEqual(sorted((line.year, line.bucket) for line in router), {
+                "Defer": [(2029, "planned")],
+                "Reserve": [(2027, "contingency"), (2029, "planned")],
+                "Fund as planned": [(2027, "planned")],
+                "Required": [(2027, "required")],
+            }[choice])
+        it.selectbox(key="plan_history").select("Revision 1 · Returned").run()
+        self.assertFalse(it.toggle)
+        self.assertEqual([button.key for button in it.button], ["refresh"])
+
+    def test_revision_keeps_recurring_charges_and_flags_critical_shortfall_and_quote(self):
+        router, reserve, purchase = self.seed.lines
+        service = replace(purchase, expense_id="S1", one_time_cents=0, recurring_cents=12_000)
+        quote = replace(router, expense_id="Q1", one_time_cents=None)
+        original = replace(self.seed, revision=2, cap_cents=180_000,
+                           lines=(router, reserve, purchase, service, quote))
+        self.store.save_plan(original)
+        it = self.open_app()
+        it.toggle(key="revise_2").set_value(True).run()
+        it.selectbox(key="decision_2_L1").select("Fund as planned").run()
+        it.button(key="save_revision").click().run()
+        self.assertFalse(it.exception)
+        saved = Storage(self.path).get_plan(original.plan_id)
+        self.assertEqual(saved.lines, (router, replace(purchase, year=2027), service, quote))
+        self.assertEqual(self.store.get_plan(original.plan_id, 2), original)
+        for page in (it, self.open_finance()):
+            self.assertFalse(page.exception)
+            self.assertIn("RTR-001 (R1) needs review", page.warning[-1].value)
+            self.assertIn("RTR-001 (Q1) has a pending quote", page.warning[-1].value)
+            self.assertIn("Required gap: $200.00 (incomplete)", page.text[1].value)
+            self.assertIn("Critical required: $2,000.00 (incomplete)", page.text[2].value)
+            self.assertEqual(list(page.table[-1].value["Expense"]), ["S1"])
+            self.assertEqual(list(page.table[-1].value["Recurring"]), ["$120.00"])

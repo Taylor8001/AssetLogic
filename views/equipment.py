@@ -220,6 +220,9 @@ def equipment_register(store: Storage):
     selected = st.selectbox("Open device", list(devices), key="device_id")
     item = devices[selected]
     st.subheader(f"{item.name} · Revision {item.revision}")
+    request_id = store.source_request_id(selected)
+    if request_id:
+        st.caption(f"Acquired through purchase request {request_id}")
     reviews = store.list_reviews(item.item_id)
     show_lifecycle(item, reviews)
     device_form(store, item)

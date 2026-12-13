@@ -6,9 +6,11 @@ import streamlit as st
 
 from planning import PRIORITIES, Item, Review
 from storage import Storage
+from views.purchase import purchase_panel
+from views.subscription import subscription_panel
 
 
-def _save_review(store, item_id, count, prefix):
+def _save_review(store, item, count, prefix):
     state = st.session_state
     reviewed_on = state[prefix + "date"]
     deadline = state[prefix + "deadline"]
@@ -23,23 +25,26 @@ def _save_review(store, item_id, count, prefix):
         return
     try:
         review = Review(
-            review_id=uuid4().hex, item_id=item_id, reviewed_on=reviewed_on.isoformat(),
+            review_id=uuid4().hex, item_id=item.item_id, reviewed_on=reviewed_on.isoformat(),
             priority=priority, deadline=deadline.isoformat(), **details,
+            request_decision=state.get(prefix + "decision"),
         )
-        store.add_review(review, expected_count=count)
+        store.add_review(review, expected_count=count, expected_revision=item.revision)
     except ValueError as error:
         st.error(str(error))
         return
-    st.success(f"Saved the {review.reviewed_on} review for {item_id}.")
+    st.success(f"Saved the {review.reviewed_on} review for {item.item_id}.")
 
 
 def _assessment(review: Review):
+    if review.request_decision:
+        st.text(f"Request decision: {review.request_decision}")
     st.text(f"{review.reviewed_on} · {review.reviewer} · {review.priority} — {review.reason}")
     st.text(f"Owner: {review.owner or 'Not recorded'}     Deadline: {review.deadline or 'Not recorded'}")
     st.text(f"Next action: {review.next_action or 'Not recorded'}")
 
 
-def review_panel(store: Storage, item: Item, reviews: tuple[Review, ...]):
+def review_panel(store: Storage, item: Item, reviews: tuple[Review, ...], decisions=()):
     st.subheader("IT reviews")
     if reviews:
         with st.container(border=True):
@@ -57,8 +62,13 @@ def review_panel(store: Storage, item: Item, reviews: tuple[Review, ...]):
         return
     # New keys after an append clear the form without clearing invalid inputs.
     prefix = f"review_{item.item_id}_{len(reviews)}_"
+    if item.record_type == "request":
+        prefix += f"{item.revision}_"
     with st.expander("Add IT review", expanded=not reviews):
         with st.form(prefix + "form", enter_to_submit=False):
+            if decisions:
+                st.selectbox("Request decision", decisions, index=None, placeholder="Keep current status",
+                             key=prefix + "decision")
             when, reviewer, priority = st.columns(3)
             when.date_input("Review date", key=prefix + "date", format="YYYY-MM-DD")
             reviewer.text_input("Reviewer", key=prefix + "reviewer")
@@ -71,7 +81,7 @@ def review_panel(store: Storage, item: Item, reviews: tuple[Review, ...]):
                                 format="YYYY-MM-DD")
             st.form_submit_button("Save review", type="primary", key=prefix + "save",
                                   on_click=_save_review,
-                                  args=(store, item.item_id, len(reviews), prefix))
+                                  args=(store, item, len(reviews), prefix))
 
 
 def _add_record(store, record_type):
@@ -87,7 +97,7 @@ def _add_record(store, record_type):
 
 
 def review_register(store: Storage, record_type: str):
-    """Minimal record identity until the subscription and purchase workflows land."""
+    """Keep record identity and IT review history shared across registers."""
     label = {"subscription": "subscription", "request": "purchase request"}[record_type]
     st.header(f"{label.capitalize()} reviews")
     items = {item.item_id: item for item in store.list_items(record_type=record_type)}
@@ -102,4 +112,9 @@ def review_register(store: Storage, record_type: str):
     if items:
         selected = st.selectbox(f"Open {label}", list(items), key=record_type + "_selected")
         st.subheader(items[selected].name)
-        review_panel(store, items[selected], store.list_reviews(selected))
+        decisions = ()
+        if record_type == "subscription":
+            subscription_panel(store, items[selected])
+        else:
+            decisions = purchase_panel(store, items[selected])
+        review_panel(store, items[selected], store.list_reviews(selected), decisions)
