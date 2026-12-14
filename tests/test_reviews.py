@@ -33,7 +33,7 @@ class ReviewTests(unittest.TestCase):
 
     def open_page(self, page):
         app = AppTest.from_file(str(APP), default_timeout=60).run()
-        app.radio(key="it_view").set_value(page).run()
+        app.segmented_control(key="it_view").set_value(page).run()
         self.assertFalse(app.exception)
         return app
 
@@ -83,7 +83,7 @@ class ReviewTests(unittest.TestCase):
                 self.assertEqual(saved[0], replace(first, review_id=original.review_id))
                 self.assertEqual(saved[1], replace(second, review_id=saved[1].review_id))
                 self.assertNotEqual(saved[0].review_id, saved[1].review_id)
-                self.assertIn("Latest assessment", reopened.markdown[-1].value)
+                self.assertTrue(any("Latest assessment" in block.value for block in reopened.markdown))
                 self.assertIn("Previous decisions (1)", [e.label for e in reopened.expander])
                 displayed = [block.value for block in reopened.text]
                 for review, blocks in [(second, displayed[:3]), (first, displayed[3:])]:

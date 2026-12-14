@@ -36,7 +36,7 @@ class EquipmentTests(unittest.TestCase):
     def open_register(self):
         """Reopen the register with fresh widget state and the same test database."""
         app = AppTest.from_file(str(APP), default_timeout=60).run()
-        app.radio(key="it_view").set_value("Equipment").run()
+        app.segmented_control(key="it_view").set_value("Equipment").run()
         self.assertFalse(app.exception)
         return app
 
@@ -88,7 +88,7 @@ class EquipmentTests(unittest.TestCase):
 
     def test_add_edit_reopen_retire_and_reopen_in_streamlit(self):
         app = self.open_register()
-        app.radio(key="inventory").set_value("Add device").run()
+        app.segmented_control(key="inventory").set_value("Add device").run()
         inputs = {
             "Device ID": "TAB-001", "Device name": "Receiving tablet", "Category": "Tablet",
             "Vendor": "Demo vendor", "Location": "Dock A", "Department": "Receiving",
@@ -122,9 +122,10 @@ class EquipmentTests(unittest.TestCase):
         self.assertEqual(next(x.value for x in app.text_input if x.label == "Location"), "Dock B")
         review = Review("REV-T1", added.item_id, "2026-12-13", "Alex", "Low", "Moved to Dock B")
         self.store.add_review(review)
+        app.checkbox(key="retire_TAB-001_2").check().run()
         app.button(key="retire_device").click().run()
         self.assertFalse(app.exception)
-        self.assertEqual(app.radio(key="inventory").value, "Retired")
+        self.assertEqual(app.segmented_control(key="inventory").value, "Retired")
         retired = replace(edited, revision=3, lifecycle_status="Retired")
         reopened = Storage(self.path)
         self.assertNotIn("TAB-001", [item.item_id for item in reopened.list_items()])
@@ -135,14 +136,14 @@ class EquipmentTests(unittest.TestCase):
         self.assertEqual(reopened.list_reviews("TAB-001"), (review,))
 
         app = self.open_register()
-        self.assertNotIn("TAB-001", app.selectbox[0].options)
-        app.radio(key="inventory").set_value("Retired").run()
+        self.assertFalse(any(opt.startswith("TAB-001 ") for opt in app.selectbox[0].options))
+        app.segmented_control(key="inventory").set_value("Retired").run()
         self.assertFalse(app.exception)
         self.assertEqual(app.selectbox[0].value, "TAB-001")
         self.assertTrue(all(field.disabled for field in app.text_input))
         self.assertIn("Moved to Dock B", app.text[0].value)
         self.assertIn("Dock A", app.dataframe[1].value["Before"].tolist())
-        self.assertEqual([b.key for b in app.button], ["refresh"])
+        self.assertEqual([b.key for b in app.button], ["refresh", "back_to_queue"])
 
     def test_stale_edits_retirement_and_duplicate_ids(self):
         original = self.store.get_item("LAP-001")
@@ -164,7 +165,7 @@ class EquipmentTests(unittest.TestCase):
 
     def test_invalid_form_does_not_write(self):
         app = self.open_register()
-        app.radio(key="inventory").set_value("Add device").run()
+        app.segmented_control(key="inventory").set_value("Add device").run()
         app.text_input(key="new_device_item_id").set_value("MON-001")
         app.text_input(key="new_device_name").set_value("Monitor")
         for field, value in [("purchase_price_cents", "-1"), ("support_end", "2027-02-29"),

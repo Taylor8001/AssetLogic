@@ -59,7 +59,7 @@ $env:ASSETLOGIC_DB_PATH
 
 1. Run `& '.\Launch AssetLogic.bat'` **in that same PowerShell window**. Check that the launcher shows the temporary database path. Double-clicking from File Explorer will miss this terminal's override. For the offline check, keep these instructions available on the computer.
 2. From **IT → Annual plan**, choose **2027** and submit. Switch **Demo role** to **Finance**, refresh, confirm the revision, and return `2500`.
-3. Switch back to **IT**, reopen **Annual plan**, select **2027** and refresh. Check the $500 balance and $700 gap. Under **Revise selections**, choose **Defer** for LAP-001 / L1, retain 2028 and **Save revision**.
+3. Switch back to **IT**. **Annual plan** should reopen on **2027**. Refresh and check the $500 balance and $700 gap. Under **Revise selections**, choose **Defer** for LAP-001 / L1, retain 2028 and **Save revision**. Finance can see this revision under the existing cap.
 4. Switch to **Finance** again. Refresh and use **Plan revision** to compare and download both versions. See [prompt 19](prompts/DEVELOPMENT_PROMPTS.md#19-rehearse-on-one-computer) for the full check.
 5. Close the app tab, press **Ctrl+C** in PowerShell and confirm if asked. Rerun **only** `& '.\Launch AssetLogic.bat'` in that same terminal. Check the path again and verify the saved decisions and history. Generating another filename starts a new demo. Closing the terminal ends the temporary override. The file remains until removed or cleaned up by Windows.
 

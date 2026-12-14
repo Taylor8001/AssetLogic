@@ -10,6 +10,7 @@ from planning import Item
 from purchases import OrderSubscription
 from storage import Storage
 from subscriptions import Subscription
+from views.navigation import form_actions, origin_link
 
 
 def _save_proposal(store, item, key):
@@ -39,7 +40,7 @@ def _save_proposal(store, item, key):
     except ValueError as error:
         st.error(str(error))
     else:
-        st.success("Proposal saved. Check the terms before confirming.")
+        st.success("Proposal saved. Review the seat count, price and effective date before confirming.")
 
 
 def _confirm(store, item, terms):
@@ -59,6 +60,8 @@ def _proposal_form(store, item, terms):
         return date.fromisoformat(getattr(terms, field)) if terms else None
 
     with st.form(key + "form", enter_to_submit=False):
+        st.caption("Required · Product, vendor, department, purchased and active seats, usage dates, "
+                   "action, billing period, renewal and notice dates. Reductions also need proposed seats.")
         product, vendor, department = st.columns(3)
         product.text_input("Product", item.name, key=key + "product")
         vendor.text_input("Vendor", item.vendor, key=key + "vendor")
@@ -86,8 +89,8 @@ def _proposal_form(store, item, terms):
         effective.date_input("Effective date", day("effective_date"), key=key + "effective")
         st.caption("Renew keeps the purchased count. Cancel uses zero. Enter a smaller count for "
                    "Reduce. A blank effective date uses renewal. A blank price means a quote is pending.")
-        st.form_submit_button("Save proposal", key="save_proposal", on_click=_save_proposal,
-                              args=(store, item, key))
+        form_actions("Save proposal", "save_proposal", _save_proposal, (store, item, key),
+                     prefix=key, close_key=key + "editing" if terms else None)
 
 
 def subscription_panel(store: Storage, item: Item):
@@ -98,6 +101,7 @@ def subscription_panel(store: Storage, item: Item):
         # the same service to enter planning through two different records.
         request = terms.request
         st.text(f"Acquired {terms.acquired_on} through purchase request {request.item_id}")
+        origin_link(store, request.item_id)
         if request.billing_frequency == "None":
             st.caption("One-time order with no recurring service.")
             return
@@ -109,7 +113,7 @@ def subscription_panel(store: Storage, item: Item):
         bills = terms.bills(year)
         if bills:
             st.table([{"Due": day.isoformat(), "Charge": dollars(cost)} for day, cost in bills],
-                     hide_index=True)
+                     hide_index=True, alt=f"Service charges for the order in {year}.")
         return
     if not terms:
         _proposal_form(store, item, None)
@@ -139,9 +143,22 @@ def subscription_panel(store: Storage, item: Item):
             st.warning("The notice deadline has arrived or passed. Check the vendor's terms.")
         if terms.action == "Reduce" and terms.proposed_seats < terms.active_seats:
             st.warning("The proposed count is below observed usage. Review seat assignments.")
-        st.button("Confirm saved terms", key="confirm_terms", on_click=_confirm, args=(store, item, terms))
-        with st.expander("Edit proposal"):
+        # Form edits stay in the browser until Save. Never offer a confirmation
+        # bound to the old proposal while different values can be on screen.
+        key = f"terms_{item.item_id}_{item.revision}_"
+        if st.toggle("Edit proposal", key=key + "editing"):
+            st.caption("Save the proposal to review new terms. Cancel discards these edits.")
             _proposal_form(store, item, terms)
+        else:
+            cost = dollars(terms.annual_cost(terms.proposed_seats))
+            consent = st.checkbox(
+                f"I have reviewed the {terms.proposed_seats} seats effective {terms.effective_date} "
+                f"· {cost} annualized. Confirmation locks these terms.",
+                key=key + "consent",
+            )
+            if consent:
+                st.button("Confirm saved terms", key="confirm_terms", type="primary",
+                          on_click=_confirm, args=(store, item, terms))
     else:
         status = "Effective" if applied else "Confirmed, awaiting effective date"
         st.info(f"{status} · {terms.seats_on(today)} seats as of {today}")
@@ -154,6 +171,7 @@ def subscription_panel(store: Storage, item: Item):
         bills = terms.bills(year)
         if bills:
             st.table([{"Due": day.isoformat(), "Seats": seats, "Charge": dollars(cost)}
-                      for day, seats, cost in bills], hide_index=True)
+                      for day, seats, cost in bills], hide_index=True,
+                     alt=f"Seats billed and cost on each due date in {year}.")
         else:
             st.caption("No charges scheduled.")

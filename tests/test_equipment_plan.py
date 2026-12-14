@@ -35,7 +35,7 @@ class EquipmentPlanningTests(unittest.TestCase):
     def edit(self, revision=1):
         """Open the 2027 editor using the expected revision's widget key."""
         app = AppTest.from_file(str(APP), default_timeout=60).run()
-        app.radio(key="it_view").set_value("Annual plan").run()
+        app.segmented_control(key="it_view").set_value("Annual plan").run()
         app.toggle(key=f"revise_{revision}").set_value(True).run()
         self.assertFalse(app.exception)
         return app

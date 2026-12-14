@@ -150,15 +150,15 @@ class BackupTests(unittest.TestCase):
         with patch.dict(os.environ, {"ASSETLOGIC_DB_PATH": str(self.source.path)}):
             first = app()
             with patch("streamlit.download_button", wraps=st.download_button) as download:
-                first.radio(key="it_view").set_value("Backup & restore").run()
+                first.segmented_control(key="it_view").set_value("Backup & restore").run()
             self.assertFalse(first.exception)
             data = download.call_args.args[1]
             name = download.call_args.kwargs["file_name"]
         with patch.dict(os.environ, {"ASSETLOGIC_DB_PATH": str(self.dest.path)}):
             stale = app()
-            stale.radio(key="it_view").set_value("Annual plan").run()
+            stale.segmented_control(key="it_view").set_value("Annual plan").run()
             second = app()
-            second.radio(key="it_view").set_value("Backup & restore").run()
+            second.segmented_control(key="it_view").set_value("Backup & restore").run()
             second.file_uploader[0].set_value((name, b"broken", "application/vnd.sqlite3")).run()
             self.assertTrue(second.error)
             self.assertNotIn("Restore backup", [b.label for b in second.button])

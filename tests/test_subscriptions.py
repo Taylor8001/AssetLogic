@@ -99,7 +99,7 @@ class SubscriptionWorkflow(unittest.TestCase):
 
     def open_page(self):
         page = AppTest.from_file(str(APP), default_timeout=60).run()
-        page.radio(key="it_view").set_value("Subscriptions").run()
+        page.segmented_control(key="it_view").set_value("Subscriptions").run()
         self.assertFalse(page.exception)
         return page
 
@@ -147,6 +147,7 @@ class SubscriptionWorkflow(unittest.TestCase):
         self.assertEqual([m.value for m in page.metric], ["$6,000.00", "$3,000.00", "$3,000.00"])
         self.assertEqual(page.metric[2].label, "Potential annual savings")
         page.date_input(key="asof_LIC-1").set_value(date(2027, 6, 30)).run()
+        next(c for c in page.checkbox if c.key.endswith("_consent")).check().run()
         page.button(key="confirm_terms").click().run()
         self.assertFalse(page.exception)
         self.assertEqual(page.metric[0].value, "$6,000.00")
@@ -165,7 +166,7 @@ class SubscriptionWorkflow(unittest.TestCase):
         monthly = replace(T4, billing_period="Monthly", unit_price_cents=1_000)
         item = self.store.save_subscription(ITEM, monthly)
         app = AppTest.from_file(str(APP), default_timeout=60).run()
-        app.radio(key="it_view").set_value("Annual plan").run()
+        app.segmented_control(key="it_view").set_value("Annual plan").run()
         # Confirm between saves. Only the second preview uses 25 seats from July on.
         for revision, amount in ((1, 600_000), (2, 450_000)):
             app.toggle(key=f"revise_{revision}").set_value(True).run()

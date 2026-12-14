@@ -35,9 +35,9 @@ class PlanYearTests(unittest.TestCase):
         """Start an independent session on the chosen role's plan page."""
         page = AppTest.from_file(str(APP), default_timeout=60).run()
         if finance:
-            page.radio[0].set_value("Finance").run()
+            page.segmented_control(key="demo_role").set_value("Finance").run()
         else:
-            page.radio(key="it_view").set_value("Annual plan").run()
+            page.segmented_control(key="it_view").set_value("Annual plan").run()
         self.assertFalse(page.exception)
         return page
 
@@ -92,7 +92,7 @@ class PlanYearTests(unittest.TestCase):
         self.assertEqual(Storage().get_plan("PLAN-2027"), self.original)
         self.assertEqual(Storage().get_plan("PLAN-2028").cap_cents, 150_000)
 
-    def test_switching_years_discards_preview_and_preserves_saved_selection(self):
+    def test_switching_years_requires_discard_and_preserves_saved_selection(self):
         self.store.create_plan(2028)
         it = self.open()
         self.select(it, 2027)
@@ -100,9 +100,13 @@ class PlanYearTests(unittest.TestCase):
         it.selectbox(key="decision_1_L1").select("Fund as planned").run()
         self.assertEqual(it.metric[1].value, "$3,200.00")
         self.select(it, 2028)
+        self.assertEqual(it.selectbox(key="plan_year").value, "2027")
+        self.assertEqual(it.metric[1].value, "$3,200.00")
+        it.button(key="discard_plan").click().run()
+        self.select(it, 2028)
         self.assertFalse(it.toggle(key="revise_1").value)
-        it.radio(key="it_view").set_value("Equipment").run()
-        it.radio(key="it_view").set_value("Annual plan").run()
+        it.segmented_control(key="it_view").set_value("Equipment").run()
+        it.segmented_control(key="it_view").set_value("Annual plan").run()
         self.assertEqual(it.selectbox(key="plan_year").value, "2028")
         self.select(it, 2027)
         self.assertEqual(it.metric[1].value, "$2,000.00")

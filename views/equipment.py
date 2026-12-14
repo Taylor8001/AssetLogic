@@ -3,6 +3,7 @@
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
+from typing import Any
 import sqlite3
 
 import streamlit as st
@@ -12,6 +13,7 @@ from lifecycle import WARNING_DAYS, evaluate_lifecycle
 from planning import Item
 from storage import Storage
 from money import dollars, parse_dollars
+from views.navigation import form_actions, jump, origin_link, record_heading
 from views.reviews import review_panel
 
 
@@ -50,7 +52,7 @@ def save_device(store: Storage, displayed: Item | None, prefix: str):
     A missing displayed item means a new device. For edits, preserve the ID
     and revision from the displayed record so storage can detect a stale form.
     """
-    values = {}
+    values: dict[str, Any] = {}
     try:
         for field, label in FIELDS.items():
             if displayed and field == "item_id":
@@ -74,7 +76,8 @@ def save_device(store: Storage, displayed: Item | None, prefix: str):
         return
     st.session_state.inventory = "Active"
     st.session_state.device_id = saved.item_id
-    st.success(f"Saved {saved.item_id} · Revision {saved.revision}")
+    st.success(f"Saved {saved.item_id} · Revision {saved.revision}. Review its lifecycle or add an IT review.")
+    jump("current-record")
 
 
 def retire_device(store, displayed):
@@ -97,7 +100,8 @@ def device_form(store, item=None):
     panel = st.container(border=True) if retired else st.form(prefix + "form", enter_to_submit=False)
     with panel:
         if not retired:
-            st.caption("Device ID, name and status are required. Leave unknown dates and costs blank.")
+            st.caption("Required fields · Device ID, Device name and Lifecycle status. "
+                       "Leave unknown dates and costs blank.")
         for i, (field, label) in enumerate(FIELDS.items()):
             if i % 3 == 0:
                 columns = st.columns(3)
@@ -111,9 +115,8 @@ def device_form(store, item=None):
                 max_chars=32 if field.endswith("_cents") else None,
             )
         if not retired:
-            st.form_submit_button("Save changes" if item else "Add device",
-                                  key="save_device", type="primary", on_click=save_device,
-                                  args=(store, item, prefix))
+            form_actions("Save changes" if item else "Add device", "save_device",
+                         save_device, (store, item, prefix), prefix=prefix)
 
 
 def show_lifecycle(item, reviews):
@@ -148,7 +151,6 @@ def show_lifecycle(item, reviews):
 
 def show_history(store, item):
     """Compare consecutive device snapshots and list changed fields newest first."""
-    st.subheader("Device history")
     changes = store.item_history(item.item_id)
     rows = []
     for i, change in enumerate(changes):
@@ -160,7 +162,8 @@ def show_history(store, item):
                 rows.append({"Revision": change.item.revision, "Time (UTC)": change.changed_at,
                              "Action": change.action, "Field": label,
                              "Before": old or "—", "After": new or "—"})
-    st.dataframe(list(reversed(rows)), hide_index=True)
+    st.dataframe(list(reversed(rows)), hide_index=True,
+                 alt=f"Saved field changes for {item.item_id}, newest first.")
 
 
 def _confirm_csv(store, content):
@@ -201,10 +204,10 @@ def csv_exchange(store: Storage):
     batch = store.equipment_csv(content)
     if batch.errors:
         st.error("No devices added. Correct all errors and upload the entire file again.")
-        st.dataframe(batch.errors, hide_index=True)
+        st.dataframe(batch.errors, hide_index=True, alt="CSV rows and fields that need correction.")
     if batch.rows:
         st.markdown("**Preview**")
-        st.dataframe(batch.rows, hide_index=True)
+        st.dataframe(batch.rows, hide_index=True, alt="Equipment rows in the uploaded file before import.")
     if not batch.errors:
         # Tie the button to the file contents, even for uploads with the same name.
         st.caption(f"All {len(batch.items)} rows passed validation. Nothing has been saved yet.")
@@ -215,8 +218,9 @@ def csv_exchange(store: Storage):
 def equipment_register(store: Storage):
     """Route inventory tasks and show lifecycle, reviews and history for one device."""
     st.header("Equipment register")
-    inventory = st.radio("Inventory", ["Active", "Retired", "Add device", "CSV import & export"],
-                         key="inventory", horizontal=True)
+    inventory = st.segmented_control("Inventory", ["Active", "Retired", "Add device", "CSV import & export"],
+                                     key="inventory", required=True, persist_state="session",
+                                     default="Active")
     if inventory == "CSV import & export":
         csv_exchange(store)
         return
@@ -228,27 +232,34 @@ def equipment_register(store: Storage):
     if not devices:
         st.info(f"No {inventory.lower()} devices.")
         return
-    st.dataframe([
-        {"Device ID": d.item_id, "Name": d.name, "Category": d.category,
-         "Department": d.department, "Location": d.location,
-         "Responsible person": d.responsible_person, "Status": d.lifecycle_status}
-        for d in devices.values()
-    ], hide_index=True)
     if st.session_state.get("device_id") not in devices:
         st.session_state.device_id = next(iter(devices))
-    selected = st.selectbox("Open device", list(devices), key="device_id")
+    selected = st.selectbox("Open device", list(devices), key="device_id", persist_state="session",
+                            format_func=lambda key: f"{key} · {devices[key].name}")
+    with st.expander(f"{inventory} inventory · {len(devices)} devices"):
+        st.dataframe([
+            {"Device ID": d.item_id, "Name": d.name, "Category": d.category,
+             "Department": d.department, "Location": d.location,
+             "Responsible person": d.responsible_person, "Status": d.lifecycle_status}
+            for d in devices.values()
+        ], hide_index=True, alt=f"{inventory} devices with assignments and locations.")
     item = devices[selected]
-    st.subheader(f"{item.name} · Revision {item.revision}")
+    record_heading(item)
     request_id = store.source_request_id(selected)
     if request_id:
-        st.caption(f"Acquired through purchase request {request_id}")
+        origin_link(store, request_id)
     reviews = store.list_reviews(item.item_id)
     show_lifecycle(item, reviews)
-    device_form(store, item)
+    with st.expander("Edit device" if inventory == "Active" else "Saved device details"):
+        device_form(store, item)
+    review_panel(store, item, reviews)
+    with st.expander("Device history"):
+        show_history(store, item)
     if inventory == "Active":
         with st.expander("Retire device"):
-            st.write("Retirement removes the saved record from active inventory and keeps its history.")
-            st.button(f"Confirm retirement of {selected}", key="retire_device",
-                      on_click=retire_device, args=(store, item))
-    review_panel(store, item, reviews)
-    show_history(store, item)
+            st.warning("Retirement removes the device from active inventory. Its saved history remains "
+                       "available in Retired. You cannot undo this here.")
+            if st.checkbox(f"I want to retire {selected} · {item.name}",
+                           key=f"retire_{selected}_{item.revision}"):
+                st.button(f"Confirm retirement of {selected}", key="retire_device",
+                          on_click=retire_device, args=(store, item))

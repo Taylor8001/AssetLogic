@@ -70,13 +70,13 @@ class PurchaseWorkflow(unittest.TestCase):
 
     def open_app(self):
         app = AppTest.from_file(str(APP), default_timeout=60).run()
-        app.radio(key="it_view").set_value("Annual plan").run()
+        app.segmented_control(key="it_view").set_value("Annual plan").run()
         self.assertFalse(app.exception)
         return app
 
     def create_request(self, app):
         """Enter the T1 order and check that inventory still matches the baseline."""
-        app.radio(key="it_view").set_value("Purchase requests").run()
+        app.segmented_control(key="it_view").set_value("Purchase requests").run()
         app.text_input(key="request_id").set_value("CAM-1")
         app.text_input(key="request_name").set_value("Entrance cameras")
         app.button(key="add_record").click().run()
@@ -107,6 +107,8 @@ class PurchaseWorkflow(unittest.TestCase):
         field(app.text_input, "Owner").set_value(REVIEW.owner)
         field(app.text_input, "Next action").set_value(REVIEW.next_action)
         field(app.date_input, "Decision deadline").set_value(date(2027, 5, 31))
+        if decision in ("Approved", "Declined"):
+            next(c for c in app.checkbox if c.label.startswith("I confirm")).check()
         field(app.button, "Save review").click().run()
         self.assertFalse(app.exception)
         self.assertFalse(app.error)
@@ -119,7 +121,7 @@ class PurchaseWorkflow(unittest.TestCase):
 
     def include(self, app):
         """Preview the $920 increase, then save it as a new 2027 revision."""
-        app.radio(key="it_view").set_value("Annual plan").run()
+        app.segmented_control(key="it_view").set_value("Annual plan").run()
         app.toggle(key="revise_1").set_value(True).run()
         camera, = self.camera_choices(app)
         camera.check().run()
@@ -142,7 +144,7 @@ class PurchaseWorkflow(unittest.TestCase):
         it.toggle(key="revise_2").set_value(False).run()
         it.button(key="submit").click().run()
         finance = self.open_app()
-        finance.radio[0].set_value("Finance").run()
+        finance.segmented_control(key="demo_role").set_value("Finance").run()
         finance.text_input[0].set_value("3200")
         finance.button(key="return_cap").click().run()
         self.assertFalse(finance.exception)
@@ -157,7 +159,7 @@ class PurchaseWorkflow(unittest.TestCase):
         self.assertEqual(reopened.list_items(), self.inventory)
         it = self.open_app()
         self.assertEqual(it.metric[1].value, "$2,920.00")
-        it.radio(key="it_view").set_value("Purchase requests").run()
+        it.segmented_control(key="it_view").set_value("Purchase requests").run()
         self.review(it, "Approved")
         self.assertEqual(reopened.get_plan(plan.plan_id), plan)
         self.assertEqual(reopened.get_request("CAM-1"), CAMERAS)
@@ -170,11 +172,12 @@ class PurchaseWorkflow(unittest.TestCase):
         self.review(it, "Approved")
         self.include(it)
         original = self.store.get_plan("PLAN-2027")
-        it.radio(key="it_view").set_value("Purchase requests").run()
+        it.segmented_control(key="it_view").set_value("Purchase requests").run()
         # Keep a second copy of the approved form open to replay the acquisition.
         stale = self.open_app()
-        stale.radio(key="it_view").set_value("Purchase requests").run()
+        stale.segmented_control(key="it_view").set_value("Purchase requests").run()
         approved = self.store.get_item("CAM-1")
+        next(c for c in it.checkbox if c.label.startswith("I received")).check()
         it.button(key="acquire_request").click().run()
         self.assertFalse(it.exception)
         self.assertFalse(it.error)
@@ -198,6 +201,7 @@ class PurchaseWorkflow(unittest.TestCase):
         for year in (2027, 2028):
             self.assertEqual(terms.bills(year), ((date(year, 7, 1), 12_000),))
             self.assertEqual(terms.scheduled_cents(year), 12_000)
+        next(c for c in stale.checkbox if c.label.startswith("I received")).check()
         stale.button(key="acquire_request").click().run()
         self.assertIn("Already acquired", stale.error[0].value)
         with self.assertRaises(StaleRevisionError):
@@ -221,22 +225,46 @@ class PurchaseWorkflow(unittest.TestCase):
         self.assertEqual(reopened.get_plan("PLAN-2027"), original)
 
         app = self.open_app()
-        app.radio(key="it_view").set_value("Purchase requests").run()
+        app.segmented_control(key="it_view").set_value("Purchase requests").run()
         self.assertFalse(app.exception)
         for result in issued:
             self.assertTrue(any(result.item_id in t.value for t in app.text))
         self.assertNotIn("acquire_request", [b.key for b in app.button])
-        app.radio(key="it_view").set_value("Subscriptions").run()
+        # Follow actual issue links in both directions instead of finding each ID manually.
+        for device in (first, second):
+            app.button(key="open_issued_" + device.item_id).click().run()
+            self.assertEqual(app.selectbox(key="device_id").value, device.item_id)
+            app.button(key="open_origin").click().run()
+            self.assertEqual(app.selectbox(key="request_selected").value, "CAM-1")
+        app.button(key="open_issued_" + service.item_id).click().run()
+        self.assertEqual(app.selectbox(key="subscription_selected").value, service.item_id)
         self.assertFalse(app.exception)
         self.assertIn("CAM-1", app.text[0].value)
         self.assertEqual(list(app.table[0].value["Charge"]), ["$120.00"])
+        app.button(key="open_origin").click().run()
+        self.assertEqual(app.selectbox(key="request_selected").value, "CAM-1")
         reopened.add_review(replace(REVIEW, item_id=service.item_id, review_id="SVC"))
-        app.radio(key="it_view").set_value("Annual plan").run()
+        app.segmented_control(key="it_view").set_value("Annual plan").run()
         app.toggle(key="revise_2").set_value(True).run()
         self.assertFalse(app.exception)
         self.assertFalse(self.camera_choices(app))
         self.assertTrue(app.button(key="save_revision").disabled)
         self.assertEqual(app.metric[1].value, "$2,920.00")
+
+    def test_final_decisions_and_receipt_require_confirmation(self):
+        app = self.open_app()
+        self.create_request(app)
+        for decision in ("Approved", "Declined"):
+            next(s for s in app.selectbox if s.label == "Request decision").select(decision)
+            next(b for b in app.button if b.label == "Save review").click().run()
+            self.assertIn("Confirm the final", app.error[0].value)
+            self.assertEqual(self.store.get_item("CAM-1").lifecycle_status, "Proposed")
+            self.assertFalse(self.store.list_reviews("CAM-1"))
+        self.review(app, "Approved")
+        app.button(key="acquire_request").click().run()
+        self.assertIn("Confirm receipt", app.error[0].value)
+        self.assertEqual(self.store.get_item("CAM-1").lifecycle_status, "Approved")
+        self.assertFalse(self.store.acquired_items("CAM-1"))
 
     def test_acquisition_requires_current_approval_and_rolls_back_partial_failure(self):
         item = self.store.add_item(Item("CAM-1", "Cameras", department="Facilities", record_type="request"))
@@ -311,7 +339,7 @@ class PurchaseWorkflow(unittest.TestCase):
         self.include(app)
         original = self.store.get_plan("PLAN-2027")
         stale = self.open_app()
-        app.radio(key="it_view").set_value("Purchase requests").run()
+        app.segmented_control(key="it_view").set_value("Purchase requests").run()
         self.review(app, "On hold")
         stale.button(key="submit").click().run()
         self.assertIn("held or declined", stale.warning[0].value)
@@ -327,7 +355,7 @@ class PurchaseWorkflow(unittest.TestCase):
         reopened.button(key="save_revision").click().run()
         self.assertEqual(self.store.get_plan(original.plan_id, 2), original)
         self.assertEqual(self.store.get_plan(original.plan_id).lines, original.lines[:-1])
-        reopened.radio(key="it_view").set_value("Purchase requests").run()
+        reopened.segmented_control(key="it_view").set_value("Purchase requests").run()
         self.assertFalse(reopened.exception)
         self.assertIn("Request decision: On hold", [t.value for t in reopened.text])
         self.assertIn("Request decision: Declined", [t.value for t in reopened.text])

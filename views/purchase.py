@@ -7,6 +7,7 @@ import streamlit as st
 
 from money import dollars, parse_dollars
 from purchases import DECISIONS, FREQUENCIES, KINDS, PurchaseRequest
+from views.navigation import form_actions, open_record
 
 
 def _save_request(store, item, key):
@@ -31,7 +32,7 @@ def _save_request(store, item, key):
     except ValueError as error:
         st.error(str(error))
     else:
-        st.success("Purchase details saved. Use the IT review to record a decision.")
+        st.success("Purchase details saved. Open Add IT review to approve, hold or decline this request.")
 
 
 def _form(store, item, request):
@@ -40,6 +41,7 @@ def _form(store, item, request):
 
     key = f"purchase_{item.item_id}_{item.revision}_"
     with st.form(key + "form", enter_to_submit=False):
+        st.caption("Required fields · Purchase name, type, department, purpose, quantity and target date.")
         name, kind, department = st.columns(3)
         name.text_input("Purchase name", item.name, key=key + "name")
         kind.selectbox("Purchase type", KINDS, index=KINDS.index(request.kind) if request else 0,
@@ -60,19 +62,22 @@ def _form(store, item, request):
                             index=FREQUENCIES.index(request.billing_frequency) if request else 0)
         st.caption("Service starts on the target date and bills once per order each period. "
                    "Select None for no service. Leave a pending quote blank or enter 0 for a known zero.")
-        st.form_submit_button("Save purchase details", key="save_request", on_click=_save_request,
-                              args=(store, item, key))
+        form_actions("Save purchase details", "save_request", _save_request,
+                     (store, item, key), prefix=key)
 
 
 def _acquire(store, item, key):
     """Record receipt against the approved revision and issue the linked records."""
+    if not st.session_state.get(key + "_confirmed"):
+        st.error("Confirm receipt before creating the owned records.")
+        return
     day = st.session_state[key]
     try:
         store.acquire_request(item.item_id, item.revision, day.isoformat() if day else "")
     except ValueError as error:
         st.error(str(error))
     else:
-        st.success(f"Acquisition recorded for {item.item_id}.")
+        st.success(f"Acquisition recorded for {item.item_id}. Open an issued record below to review it.")
 
 
 def _acquisition_panel(store, item, request):
@@ -81,20 +86,24 @@ def _acquisition_panel(store, item, request):
         st.subheader(f"Issued records · {item.purchase_date}")
         for result in store.acquired_items(item.item_id):
             st.text(f"{result.record_type.capitalize()} · {result.item_id} · {result.name}")
+            st.button(f"Open {result.item_id}", icon=":material/arrow_forward:",
+                      key=f"open_issued_{result.item_id}", on_click=open_record, args=(result,))
         st.caption("The original request carries the order cost in the annual plan.")
     elif item.lifecycle_status == "Approved":
         key = f"acquired_on_{item.item_id}_{item.revision}"
         with st.form(key + "_form", enter_to_submit=False):
-            st.subheader("Record acquisition")
+            st.subheader("3 · Record acquisition")
             if request.kind == "Equipment":
                 st.caption(f"Equipment records to create: {request.quantity}")
             if request.kind != "Equipment" or request.billing_frequency != "None":
                 st.caption("One subscription record will cover the order.")
-            st.date_input("Acquisition date", date.fromisoformat(request.target_date), key=key)
+            st.date_input("Acquisition date (required)", date.fromisoformat(request.target_date), key=key)
             st.caption("Confirm the date received. Service billing starts on this date. "
                        "Existing plan snapshots stay unchanged.")
-            st.form_submit_button("Record acquisition", key="acquire_request", type="primary",
-                                  on_click=_acquire, args=(store, item, key))
+            st.checkbox(f"I received order {item.item_id} and want to create its records. "
+                        "This cannot be undone.", key=key + "_confirmed")
+            form_actions("Record acquisition", "acquire_request", _acquire, (store, item, key),
+                         fields=(key, key + "_confirmed"))
     else:
         st.caption("Approval and a Finance cap do not create owned equipment.")
 
@@ -107,7 +116,9 @@ def purchase_panel(store, item):
     """
     request = store.get_request(item.item_id, item.revision)
     if not request:
-        st.caption("New purchase · No existing asset or replacement required.")
+        st.subheader("1 · Purchase details")
+        st.caption("No replacement is required. Save the details first, then record the IT decision. "
+                   "Acquisition becomes available after approval.")
         _form(store, item, None)
         return ()
 
@@ -125,5 +136,6 @@ def purchase_panel(store, item):
     if decisions:
         with st.expander("Edit purchase details"):
             _form(store, item, request)
-        st.caption("Record a decision under Add IT review. Leave it blank to keep the current status.")
+        st.subheader("2 · Review and decide")
+        st.caption("Choose a request decision under Add IT review. Leave it blank for a review only.")
     return decisions

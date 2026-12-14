@@ -2,7 +2,7 @@
 
 **December 14, 2026 · Independent build on `main` · Due December 15 at 9:30 a.m. Central**
 
-P0–P5 workflows are implemented, including equipment planning and year selection. [Prompt 18](#2026-12-14--taylors-build--prompt-18-verification) passed T1–T6, year switching, equipment planning and SQLite recovery. All 93 tests passed in 25.684s. See [verification](#verification-log) for earlier evidence.
+P0–P5 workflows are implemented, including equipment planning and year selection. [Prompt 18](#2026-12-14--taylors-build--prompt-18-verification) passed T1–T6, year switching, equipment planning and SQLite recovery. All 100 tests passed after the [usability changes](#2026-12-14--taylors-build--usability-and-navigation). See [verification](#verification-log) for earlier evidence.
 
 ### Working agreements and checkout
 
@@ -165,7 +165,7 @@ Consolidated the context index into [AGENTS.md](../../AGENTS.md) and renamed the
 
 | Case and inputs | Expected | Observed | Evidence |
 | --- | --- | --- | --- |
-| T1 · Two $400 cameras and one $120 annual service from July 1, 2027 | Add $920 once. Only acquisition creates assets. | $2,000 → $2,920. Cap and approval left inventory unchanged. Acquisition issued two cameras and one service. Repeat save rejected. One $120 bill each July in 2027 and 2028. | [Cap](../../tests/test_purchases.py#L133) and [acquisition](../../tests/test_purchases.py#L167) |
+| T1 · Two $400 cameras and one $120 annual service from July 1, 2027 | Add $920 once. Only acquisition creates assets. | $2,000 → $2,920. Cap and approval left inventory unchanged. Acquisition issued two cameras and one service. Repeat save rejected. One $120 bill each July in 2027 and 2028. | [Cap](../../tests/test_purchases.py#L135) and [acquisition](../../tests/test_purchases.py#L169) |
 | T2 · 2027 router $2,000 and L1 $1,200 reserved for a 2028 laptop | At $2,500 leave $500 and a $700 upper gap. At $3,200 allow explicit funding. | Range $2,000–$3,200, balance $500, upper gap $700. Funding at $3,200 left $0 and one 2027 laptop with no reserve or 2028 duplicate. Original CSV unchanged. | [Revision and CSV](../../tests/test_app.py#L112) |
 | T3 · Valid row plus 2025-02-29, then existing RTR-001 | Reject each entire batch and identify the field. | Row 3 flagged `purchase_date` then `item_id`. Edge blocked import. Database bytes stayed identical through restart (`0d58bfd0d677`). Corrected batch added two devices. Export kept blank and `0.00` distinct. | [CSV UI](../../tests/test_equipment_csv.py#L52) |
 | T4 · 50 annual seats at $120, 18 active over 90 days, reduce to 25 | Save $3,000 annually from July 1, 2027 only. | $6,000 through June 30, $3,000 July 1 and after reopening. One 25-seat bill. Rejected 51 active. Monthly $10 case billed $4,500 for 2027. | [Renewal UI](../../tests/test_subscriptions.py#L129) |
@@ -183,7 +183,8 @@ Consolidated the context index into [AGENTS.md](../../AGENTS.md) and renamed the
 
 - **Automated preflight.** Dependency check passed. On a separate disposable database, Streamlit AppTest opened IT with one item per priority, 5 items and 11 reviews. PLAN-2027 r1 Returned showed R1 required, L1 reserved with one 2028 purchase, $2,000 planned and $3,200 upper.
 - **Automated stale saves.** Four [submission tests](../../tests/test_app.py) passed in 3.897s covering a stale Finance return, an older form targeting a newer submission, a stale submit click and a stale IT revision.
-- **Offline browser observations.** Pending Taylor’s report. No manual outcomes recorded.
+- **Manual launch before the offline check.** Taylor reported a successful launch. After a red button click, the screenshot showed IT → Equipment with RTR-001 selected and Router revision 1. Taylor found no obvious way back. The IT view selector includes Priority queue, but there is no dedicated Back button.
+- **Offline browser observations.** Pending Taylor’s report.
 - **Failures and gaps.** No preflight failures. Manual role switching, both CSV comparisons, restart and duplicate checks remain open.
 
 ### 2026-12-14 | Taylor's build | Python documentation
@@ -197,7 +198,14 @@ Added docstrings and inline comments across the app, demo fixtures and tests. Th
 Added [Launch AssetLogic.bat](../../Launch%20AssetLogic.bat) and updated the README and [setup guide](../setup.md). The launcher checks the local environment and lets Streamlit open the browser on localhost. No application or dependency changes.
 
 - **Automated.** Verified missing app, environment and Streamlit messages. The launcher started from another folder and from PowerShell. Captured the browser URL and read the IT queue over a local Streamlit connection. A saved router edit, 5 items, 11 reviews and 1 plan revision survived restart with both the default path in a disposable copy and an explicit temporary path. All 93 tests passed in 28.760s. Local data and evidence stayed unchanged.
-- **Pending.** File Explorer double-click, visible browser opening and the manual offline T7 rehearsal.
+- **Pending.** File Explorer double-click and the manual offline T7 rehearsal.
+
+### 2026-12-14 | Taylor's build | Usability and navigation
+
+- [Navigation](../../views/navigation.py) now keeps the IT view, queue filters and valid selection across visits. Register links open the selected record. Each role remembers its year. Finance sees pending caps and gets the new submission on handoff. Confirm final decisions, receipt, retirement and saved renewal terms. Save or discard a changed plan before navigating. Other forms still require explicit saves. No schema or dependency changes. Taylor deferred section 4 until after the course.
+- **Automated.** All 100 tests passed in 33.855s using disposable data, including [navigation](../../tests/test_navigation.py) and [purchase links and confirmations](../../tests/test_purchases.py). Type checks passed for the application entry point, views and storage. Streamlit's local test API exercised the $2,500 return, L1 deferral and Finance CSV controls for revisions 3 and 2. Existing data and evidence files stayed unchanged.
+- **Automated browser.** Edge restored the filtered queue after opening the laptop, focused the selected record, and returned to the top. At 1366 x 768 and 1024 x 768, the cap form and totals fit together. Leaving an unsaved deferral was blocked until discard. Editing LIC-210 from 25 to 24 seats hid confirmation until save and confirmed 24.
+- **Manual.** The earlier navigation observation above predates this change. Taylor's offline T7 run, CSV comparisons and restart remain pending. Restart the launcher from the same PowerShell window with the same temporary path to pick up the new theme.
 
 ## Integration decisions
 
@@ -211,7 +219,7 @@ For each feature transfer, record the source snapshot, relevant behavior, affect
 
 ## Verification log
 
-The December 13 suite passed 93 tests in 25.291s, including six backup checks. See the [December 14 verification](#2026-12-14--taylors-build--prompt-18-verification) for the automated browser results and the [Windows launcher check](#2026-12-14--taylors-build--windows-launcher) for the latest suite run.
+The December 13 suite passed 93 tests in 25.291s, including six backup checks. See the [December 14 verification](#2026-12-14--taylors-build--prompt-18-verification) for the automated browser results and the [usability checks](#2026-12-14--taylors-build--usability-and-navigation) for the latest suite run.
 
 | Check | Actual outcome | Evidence or issue | Fix and retest |
 |---|---|---|---|

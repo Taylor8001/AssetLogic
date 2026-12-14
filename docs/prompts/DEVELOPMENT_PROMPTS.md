@@ -28,7 +28,7 @@ Use docs/setup.md and check this build's controls first. After installation, lau
 
 1. In IT → Annual plan select 2027. On Taylor's fresh demo, PLAN-2027 starts at returned revision 1. Submit the router and laptop alone. Verify revision 2 is awaiting a cap.
 2. Switch to Finance, refresh and check 2027 and the submitted ID and revision. Return 2500 with a recognizable reason.
-3. Switch back to IT. Reopen Annual plan from Priority queue, select 2027 and refresh. Confirm the same revision, cap and reason. Check $2,000 planned, $3,200 with contingencies, $500 remaining and a $700 upper gap.
+3. Switch back to IT. Verify that Annual plan reopens on 2027 and refresh. Confirm the same revision, cap and reason. Check $2,000 planned, $3,200 with contingencies, $500 remaining and a $700 upper gap.
 4. Turn on Revise selections. Choose Defer for LAP-001 · L1, keep 2028 and Save revision. Confirm revision 3 retains the cap, shows $2,000 with contingencies, $500 remaining and zero gap, with one $1,200 purchase in 2028.
 5. Switch to Finance again and refresh. Under Plan revision, download Latest and Revision 2 · Returned separately. Compare both files with their respective screens. The original keeps its 2027 contingency. The revised version drops that reserve only.
 6. Stop Streamlit and relaunch in the same terminal without creating another database. Reopen both views and verify the revisions, decisions, counts and absence of duplicate samples. Check stale saves separately with local tests.

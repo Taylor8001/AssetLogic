@@ -59,7 +59,7 @@ class DashboardTests(unittest.TestCase):
     def open_queue(self):
         app = AppTest.from_file(str(APP), default_timeout=60).run()
         self.assertFalse(app.exception)
-        self.assertEqual(app.radio(key="it_view").value, "Priority queue")
+        self.assertEqual(app.segmented_control(key="it_view").value, "Priority queue")
         return app
 
     def test_snapshot_sorting_prices_and_dates(self):
@@ -164,9 +164,10 @@ class DashboardTests(unittest.TestCase):
             editor.text_input(key="queue_search").set_value(key).run()
             editor.button(key="open_record").click().run()
             self.assertFalse(editor.exception)
-            self.assertEqual(editor.radio(key="it_view").value, page)
+            self.assertEqual(editor.segmented_control(key="it_view").value, page)
             self.assertEqual(editor.selectbox(key=selector).value, key)
-            editor.radio(key="it_view").set_value("Priority queue").run()
+            editor.segmented_control(key="it_view").set_value("Priority queue").run()
+        editor.button(key="clear_queue").click().run()
         editor.button(key="show_Critical").click().run()
         editor.selectbox(key="queue_record").select("SW-1").run()
         editor.button(key="open_record").click().run()

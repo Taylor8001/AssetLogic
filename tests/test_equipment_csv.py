@@ -39,8 +39,8 @@ class EquipmentCSVTests(unittest.TestCase):
 
     def csv_page(self):
         app = AppTest.from_file(str(ROOT / "app.py"), default_timeout=60).run()
-        app.radio(key="it_view").set_value("Equipment").run()
-        app.radio(key="inventory").set_value("CSV import & export").run()
+        app.segmented_control(key="it_view").set_value("Equipment").run()
+        app.segmented_control(key="inventory").set_value("CSV import & export").run()
         self.assertFalse(app.exception)
         return app
 

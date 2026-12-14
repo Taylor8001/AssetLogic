@@ -1,0 +1,11 @@
+[theme]
+# Keep the user's light or dark appearance. Use blue for normal actions.
+primaryColor = "#1665B5"
+paddingTop = "3.5rem"
+paddingBottom = "2.5rem"
+
+[theme.dark]
+linkColor = "#87C5FF"
+
+[client]
+toolbarMode = "minimal"

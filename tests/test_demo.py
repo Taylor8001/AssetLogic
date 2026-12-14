@@ -63,11 +63,12 @@ class DemoTests(unittest.TestCase):
 
     def test_t2_stays_isolated_after_license_confirmation(self):
         app = self.start()
-        app.radio(key="it_view").set_value("Subscriptions").run()
+        app.segmented_control(key="it_view").set_value("Subscriptions").run()
         self.assertEqual([m.value for m in app.metric], ["$6,000.00", "$3,000.00", "$3,000.00"])
+        next(c for c in app.checkbox if c.key.endswith("_consent")).check().run()
         app.button(key="confirm_terms").click().run()
         self.assertEqual(Storage().get_subscription("LIC-210").scheduled_cents(2027), 300_000)
-        app.radio(key="it_view").set_value("Annual plan").run()
+        app.segmented_control(key="it_view").set_value("Annual plan").run()
         app.toggle(key="revise_1").set_value(True).run()
         self.assertFalse(app.exception)
         self.assertFalse(app.checkbox[0].value)

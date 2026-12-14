@@ -43,14 +43,14 @@ class SubmissionTests(unittest.TestCase):
         """Open IT's annual plan in a new session with fresh widget state."""
         # Allow for the first cold Streamlit/table import on Windows.
         app = AppTest.from_file(str(APP), default_timeout=60).run()
-        app.radio(key="it_view").set_value("Annual plan").run()
+        app.segmented_control(key="it_view").set_value("Annual plan").run()
         self.assertFalse(app.exception)
         return app
 
     def open_finance(self):
         """Switch a separate session to Finance so the IT form stays open."""
         finance = self.open_app()
-        finance.radio[0].set_value("Finance").run()
+        finance.segmented_control(key="demo_role").set_value("Finance").run()
         self.assertFalse(finance.exception)
         return finance
 
@@ -234,7 +234,7 @@ class SubmissionTests(unittest.TestCase):
 
     def test_only_submit_writes_and_reruns_do_not_duplicate(self):
         it = self.open_app()
-        self.assertEqual(it.radio[0].value, "IT")
+        self.assertEqual(it.segmented_control(key="demo_role").value, "IT")
         self.assertEqual([m.value for m in it.metric], ["$2,000.00", "$2,000.00", "$3,200.00"])
         self.assertEqual(list(it.table[0].value["Item"]), ["RTR-001", "LAP-001"])
         it.button(key="refresh").click().run()
@@ -253,9 +253,9 @@ class SubmissionTests(unittest.TestCase):
         self.assertIn(submitted.date().isoformat(), it.caption[1].value)
         it.run()
         it.button(key="refresh").click().run()
-        it.radio[0].set_value("Finance").run()
-        it.radio[0].set_value("IT").run()
-        it.radio(key="it_view").set_value("Annual plan").run()
+        it.segmented_control(key="demo_role").set_value("Finance").run()
+        it.segmented_control(key="demo_role").set_value("IT").run()
+        it.segmented_control(key="it_view").set_value("Annual plan").run()
         self.assertFalse(it.exception)
         self.assertEqual([b.key for b in it.button], ["refresh"])
         self.open_app()
@@ -267,7 +267,7 @@ class SubmissionTests(unittest.TestCase):
 
     def test_refresh_reads_another_session_and_stale_click_is_rejected(self):
         finance = self.open_app()
-        finance.radio[0].set_value("Finance").run()
+        finance.segmented_control(key="demo_role").set_value("Finance").run()
         self.assertEqual([b.key for b in finance.button], ["refresh"])
         self.assertEqual(self.store.get_plan(self.seed.plan_id), self.seed)
         it = self.open_app()

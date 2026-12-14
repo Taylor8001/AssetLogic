@@ -758,6 +758,17 @@ class Storage:
                    WHERE ? OR state != 'draft' ORDER BY year DESC""", (include_drafts,)
             ))
 
+    def awaiting_cap(self) -> tuple[int, ...]:
+        """List years whose latest submission is still waiting for Finance."""
+        with self._transaction() as db:
+            return tuple(year for year, in db.execute(
+                """SELECT year FROM plan_revisions p
+                   WHERE state = 'submitted' AND NOT EXISTS (
+                       SELECT 1 FROM plan_revisions newer
+                       WHERE newer.plan_id = p.plan_id AND newer.revision > p.revision
+                   ) ORDER BY year DESC"""
+            ))
+
     def create_plan(self, year: int, *, carry_forward: bool = True) -> PlanRevision:
         """Start an uncapped IT draft with carried costs or an empty schedule.
 
