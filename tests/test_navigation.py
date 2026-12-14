@@ -10,6 +10,8 @@ from unittest.mock import patch
 from streamlit.testing.v1 import AppTest
 
 from storage import Storage
+from subscriptions import Subscription
+from tests.fixtures import require_record
 
 
 class NavigationTests(unittest.TestCase):
@@ -46,7 +48,8 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual(app.text_input(key="queue_search").value, "LAP")
         self.assertEqual([box.value for box in app.selectbox],
                          ["Equipment", "Design", "Active", "Medium", "LAP-001"])
-        self.store.retire_item("LAP-001", self.store.get_item("LAP-001").revision)
+        laptop = require_record(self.store.get_item("LAP-001"))
+        self.store.retire_item("LAP-001", laptop.revision)
         app.button(key="refresh").click().run()
         self.assertFalse(app.exception)
         self.assertNotIn("open_record", [b.key for b in app.button])
@@ -55,9 +58,9 @@ class NavigationTests(unittest.TestCase):
 
     def test_unsaved_preview_blocks_every_exit_until_discarded(self):
         app = self.app
-        original = self.store.get_plan("PLAN-2027")
+        original = require_record(self.store.get_plan("PLAN-2027"))
         pending = self.store.submit_plan(original)
-        self.store.return_cap(original.plan_id, pending.revision, 250_000)
+        self.store.return_cap(pending, 250_000)
         saved = self.store.get_plan("PLAN-2027")
         self.switch("Annual plan")
         app.toggle(key="revise_2").set_value(True).run()
@@ -96,7 +99,7 @@ class NavigationTests(unittest.TestCase):
         app.selectbox(key="plan_year").select("2027").run()
         self.assertIn("2028 · Awaiting cap", app.selectbox(key="plan_year").options)
         self.assertEqual(self.store.awaiting_cap(), (2028,))
-        self.store.return_cap("PLAN-2028", 2, 0)
+        self.store.return_cap(require_record(self.store.get_plan("PLAN-2028")), 0)
         app.button(key="refresh").click().run()
         self.assertFalse(self.store.awaiting_cap())
         self.assertIn("2028", app.selectbox(key="plan_year").options)
@@ -110,7 +113,9 @@ class NavigationTests(unittest.TestCase):
         app.number_input(key=key + "proposed").set_value(24)
         self.assertNotIn("confirm_terms", [b.key for b in app.button])
         app.button(key="cancel_save_proposal").click().run()
-        self.assertEqual(self.store.get_subscription("LIC-210").proposed_seats, 25)
+        original = self.store.get_subscription("LIC-210")
+        assert isinstance(original, Subscription)
+        self.assertEqual(original.proposed_seats, 25)
         self.assertFalse(app.checkbox(key=key + "consent").value)
         app.toggle(key=key + "editing").set_value(True).run()
         app.number_input(key=key + "proposed").set_value(24)
@@ -122,12 +127,15 @@ class NavigationTests(unittest.TestCase):
         consent.check().run()
         app.button(key="confirm_terms").click().run()
         terms = self.store.get_subscription("LIC-210")
+        assert isinstance(terms, Subscription)
         self.assertEqual((terms.confirmed, terms.proposed_seats), (True, 24))
 
     def test_cancel_device_resets_fields_and_retirement_needs_confirmation(self):
         self.switch("Equipment")
         app = self.app
-        item = self.store.get_item(app.selectbox(key="device_id").value)
+        device_id = app.selectbox(key="device_id").value
+        assert isinstance(device_id, str)
+        item = require_record(self.store.get_item(device_id))
         key = f"device_{item.item_id}_{item.revision}_location"
         app.text_input(key=key).set_value("Changed")
         app.button(key="cancel_save_device").click().run()
@@ -136,12 +144,12 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual(self.store.get_item(item.item_id), item)
 
     def test_comparison_identifies_changed_priority_and_reason_at_same_cost(self):
-        original = self.store.get_plan("PLAN-2027")
+        original = require_record(self.store.get_plan("PLAN-2027"))
         router, *rest = original.lines
         changed = replace(router, priority="High", reason="Fallback link available")
         self.store.save_revision(replace(original, lines=(changed, *rest)))
         self.switch("Finance", "demo_role")
         row = self.app.table[1].value.iloc[0]
         self.assertIn(router.reason, row["Original · Revision 1"])
-        self.assertIn(changed.reason, row["Revision 2"])
-        self.assertIn("High", row["Revision 2"])
+        self.assertIn(changed.reason, row["IT update"])
+        self.assertIn("High", row["IT update"])

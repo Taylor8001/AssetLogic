@@ -15,6 +15,7 @@ from streamlit.testing.v1 import AppTest
 from plan_csv import export_plan_csv
 from planning import Item, revise_expense
 from storage import StaleRevisionError, Storage
+from tests.fixtures import require_record
 from tests.test_purchases import CAMERAS, REVIEW
 
 
@@ -44,10 +45,11 @@ class BackupTests(unittest.TestCase):
         order = src.add_item(Item("CAM-1", "Cameras", department="Facilities", record_type="request"))
         saved = src.save_request(order, CAMERAS)
         src.add_review(replace(REVIEW, request_decision="Approved"), expected_revision=saved.revision)
-        issued = src.acquire_request("CAM-1", src.get_item("CAM-1").revision, "2027-07-01")
-        src.submit_plan(src.get_plan("PLAN-2027"))
-        src.return_cap("PLAN-2027", 2, 250_000, "Keep the router")
-        original = src.get_plan("PLAN-2027")
+        approved = require_record(src.get_item("CAM-1"))
+        issued = src.acquire_request("CAM-1", approved.revision, "2027-07-01")
+        pending = src.submit_plan(require_record(src.get_plan("PLAN-2027")))
+        src.return_cap(pending, 250_000, "Keep the router")
+        original = require_record(src.get_plan("PLAN-2027"))
         src.save_revision(revise_expense(original, "L1", "defer", 2028))
         src.create_plan(2028)
         src.add_item(Item("ZERO", "Spare", purchase_price_cents=0))
@@ -63,15 +65,16 @@ class BackupTests(unittest.TestCase):
         dest = Storage(self.dest.path)
         self.assertEqual(records(dest.path), records(src.path))
         self.assertEqual(dest.acquired_items("CAM-1"), issued)
-        self.assertEqual(export_plan_csv(dest.get_plan("PLAN-2027", 2)), export_plan_csv(original))
-        self.assertEqual(dest.get_plan("PLAN-2027").cap_reason, "Keep the router")
-        self.assertEqual(dest.get_plan("PLAN-2028").state, "draft")
+        transferred = require_record(dest.get_plan("PLAN-2027", original.snapshot_id))
+        self.assertEqual(export_plan_csv(transferred), export_plan_csv(original))
+        self.assertEqual(require_record(dest.get_plan("PLAN-2027")).cap_reason, "Keep the router")
+        self.assertEqual(require_record(dest.get_plan("PLAN-2028")).state, "draft")
         with self.assertRaises(StaleRevisionError):
             dest.restore_backup(data, preview)
         dest.restore_backup(data, dest.preview_backup(data))
         self.assertEqual(records(dest.path), records(src.path))
-        dest.save_item(replace(dest.get_item("ZERO"), name="Edited independently"))
-        self.assertEqual(Storage(dest.path).get_item("ZERO").name, "Edited independently")
+        dest.save_item(replace(require_record(dest.get_item("ZERO")), name="Edited independently"))
+        self.assertEqual(require_record(Storage(dest.path).get_item("ZERO")).name, "Edited independently")
         self.assertEqual(src.path.read_bytes(), before)
         undo = recovery.read_bytes()
         dest.restore_backup(undo, dest.preview_backup(undo))
@@ -118,7 +121,7 @@ class BackupTests(unittest.TestCase):
         self.assertIsNotNone(other.get_item("LOCAL"))
         # Both files have the same plan ID and revision. A restore must still
         # invalidate a form opened against the previous database.
-        plan = other.get_plan("PLAN-2027")
+        plan = require_record(other.get_plan("PLAN-2027"))
         self.dest.restore_backup(content, self.dest.preview_backup(content))
         with self.assertRaises(StaleRevisionError):
             other.submit_plan(plan)

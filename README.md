@@ -10,14 +10,14 @@ AssetLogic is a Streamlit app for IT asset lifecycle management. IT reviews equi
 
 Switch **Demo role** between **IT** and **Finance** in the same browser. The selector provides navigation only. Returning to IT reopens the previous IT screen. The blue tab marks your current view. Use **Back to top** at the bottom of a page to reach the tabs again.
 
-Save forms before changing records or views. **Cancel** clears the current form's edits. For annual plan changes, choose **Save draft**, **Save revision** or **Discard changes** before switching views. Closing or reloading the browser can lose unsaved work.
+Save forms before changing records or views. **Cancel** clears the current form's edits. For annual plan changes, use **Save draft**, **Resubmit to Finance**, **Save changes** or **Discard changes** before switching views. Closing or reloading the browser can lose unsaved work.
 
 For a separate practice database, follow [Rehearse on one computer](docs/setup.md#rehearse-on-one-computer). For development, [choose one prompt](docs/prompts/DEVELOPMENT_PROMPTS.md) or [jump to prompt 19](docs/prompts/DEVELOPMENT_PROMPTS.md#19-rehearse-on-one-computer).
 
 ### Backup and restore
 
 1. Open **IT → Backup & restore**, choose **Refresh** and **Download backup**. Keep the dated `.sqlite3` file somewhere private and separate from the computer you are backing up. It contains all saved IT and Finance records, including previous decisions and costs, without encryption. Unsaved forms are excluded.
-2. To transfer, install the same AssetLogic version on the destination and start it normally. In **IT → Backup & restore**, upload that one trusted file. Review the item, review and plan revision counts and check the destination path.
+2. To transfer, install the same AssetLogic version on the destination and start it normally. In **IT → Backup & restore**, upload that one trusted file. Review the item, review and plan snapshot counts and check the destination path.
 3. **Restore replaces every local record**, including demo records and later edits. Check the confirmation box and choose **Restore backup**. If anything changed after the preview, review the new preview before retrying.
 4. Verify the restored records. To undo, upload the recovery file shown after success using the same steps. Recovery files stay in the `backups` folder beside the destination database (normally `data/backups/`). Keep those files private too.
 
@@ -49,43 +49,55 @@ The queue sorts by priority and then earliest deadline, with undated work last a
 
 ### Choose a year or start a plan
 
-Use **Plan year** in **IT → Annual plan** or **Finance**. IT starts with the current or nearest available year. Finance sees submitted plans only. Each role remembers its last year in this session. A new IT submission directs Finance to the submitted year. Look for **Awaiting cap** to find pending requests. Switching years opens the latest revision.
+Use **Plan year** in **IT → Annual plan** or **Finance**. IT starts with the current or nearest available year. Finance sees submitted plans only. Each role remembers its last year in this session. A new IT submission directs Finance to the submitted year. Look for **Awaiting cap** to find pending requests. Switching years opens the latest saved plan.
 
 1. In **IT**, choose **Start a new plan…** in **Plan year**. Enter a four-digit year. Each year has one plan and its own revision history.
-2. Choose whether to carry forward scheduled costs from the latest saved revision of the nearest earlier year. Uncheck the option to start empty. Select **Create [year] draft**.
+2. Choose whether to carry forward scheduled costs from the latest saved plan of the nearest earlier year. Uncheck the option to start empty. Select **Create [year] draft**.
 3. Turn on **Edit draft** to include reviewed expenses or change the schedule. Choose **Save draft**. When ready, submit the saved plan. Finance can then refresh, select the year and return a new cap. Drafts are visible only in the IT view.
 
 For example, starting 2028 from the untouched 2027 demo brings over the $1,200 laptop once. The $2,000 router, 2027 contingency and Finance cap stay in 2027. Previously selected subscriptions and order services use their scheduled bills for the new year. Carry-forward runs once when the draft is created. Later edits to another year do not rewrite it.
 
 ### Plan submission and Finance return
 
-1. In **IT → Annual plan**, select **2027** and choose **Submit 2027 plan**. The fresh demo starts with returned revision 1. The first submission creates revision 2 with no cap.
-2. Switch **Demo role** to **Finance**, select **2027** and **Refresh**. Confirm the plan ID and revision match IT. Enter `2500` and an optional reason, then select **Return cap**. Zero is valid. A blank keeps the request pending.
-3. Switch back to **IT**. Check that **Annual plan** shows **2027** and choose **Refresh**. Verify the same revision shows the returned cap, reason, $500 balance and $700 gap with contingencies.
+The revision counts successful Finance returns for that plan year. It starts at **No revision yet**, becomes **Revision 1** at the first return and advances once per later return. IT saves preserve the number. Both roles can view it, and neither role types it.
+
+1. In **IT → Annual plan**, select **2027** and choose **Submit 2027 plan**. The demo already has one returned cap, so the new submission shows revision 1 while awaiting a new cap.
+2. Switch **Demo role** to **Finance**, select **2027** and **Refresh**. Confirm the plan ID and figures. Enter `2500` and an optional reason, then select **Return cap**. Zero is valid. A blank keeps the request pending.
+3. On success, Finance immediately shows **Revision 2 · Returned**. Switch back to **IT → Annual plan**, choose **Refresh** and verify revision 2, the cap, reason, $500 balance and $700 gap with contingencies.
+
+**Refresh** checks for changes without sending a decision. **Return cap** checks the submission again before saving. If it changed, a popup compares the figures against your proposed cap. Nothing is saved. Choose **Review latest plan**, check the new expenses and enter your decision again. If a cap was already returned, the earlier decision stands.
+
+**Finance overview** lists pending years, current balances and earlier caps. When nothing is pending, Finance can review saved decisions and download reports. The cap form appears on the latest pending submission after IT submits.
+
+### Correct a pending submission
+
+In **IT → Annual plan**, open **Latest** and turn on **Edit submission**. Update the selections and compare the preview with the submitted figures. Finance continues to see the saved version until you choose **Resubmit to Finance**. **Discard changes** leaves the request as it was.
+
+Only the latest submission can receive a cap. **View history** opens read-only snapshots, including **Superseded** submissions. Finance can download their original figures. If Finance has already returned a cap, refresh and use **Revise selections**. The demo keeps plan history without authenticating users or keeping a separate audit log.
 
 ### Revise a returned plan
 
-For the $2,500 rehearsal, choose **Revise selections → LAP-001 · L1 → Defer**, keep 2028 and **Save revision**. The upper gap falls to zero and the $1,200 purchase remains in 2028. Switch to **Finance** to compare the revised plan with the original.
+For the $2,500 rehearsal, choose **Revise selections → LAP-001 · L1 → Defer**, keep 2028 and **Save changes**. The upper gap falls to zero and the $1,200 purchase remains in 2028. Both the returned plan and the IT update remain under revision 2.
 
 For a separate fully funded example, use a $3,200 cap in step 2 on a fresh demo. A larger cap alone leaves the laptop deferred.
 
 1. In **IT → Annual plan**, refresh and turn on **Revise selections**. For LAP-001 / L1 choose **Fund as planned**. The preview should show $3,200 planned, $0 remaining and no 2028 laptop purchase.
 2. Review the comparison and any unresolved Critical work. **Required** includes a purchase in the minimum. **Defer** schedules it in a later year. **Reserve** also includes it in this year's upper scenario. These choices leave IT priority and scheduled billing dates intact.
-3. Choose **Save revision** to share the selection under the existing cap. Use **Request a new 2027 cap** only to start a separate Finance review. Neither action acquires equipment.
-4. In **Finance**, refresh to see the comparison. Use **Plan revision** to read the original submission and its returned cap. Choose **Latest** to return to the current plan.
+3. Choose **Save changes** to share the selection under the existing cap. Use **Request a new 2027 cap** only to start a separate Finance review. Neither action acquires equipment.
+4. In **Finance**, refresh to see the comparison. Use **View history** to read the original submission and its returned cap. Choose **Latest** to return to the current plan.
 
 ### Plan equipment replacements
 
 1. In **IT → Equipment**, save a device and add an IT review. Enter an estimated replacement cost or leave it blank for a pending quote. A confirmed zero is valid.
 2. Open **Annual plan → Revise selections → Equipment replacements**. Check **Include** for the device. The preview uses the latest review, replacement estimate and IT planned date. Without an IT date, it labels the category policy fallback. If neither date exists, the register needs more detail.
-3. New replacements start as planned in the forecast year. An overdue forecast is offered in the current plan year. Future costs stay outside the annual totals unless IT explicitly funds or reserves them. Choose a classification or schedule, check the preview, then **Save revision**.
-4. For a changed estimate or review, choose **Update** to refresh the existing expense. To follow a changed register year, select **Use IT plan** or **Use Policy fallback** in the schedule. IT can also remove a retired device's replacement from a new revision. Earlier snapshots stay available.
+3. New replacements start as planned in the forecast year. An overdue forecast is offered in the current plan year. Future costs stay outside the annual totals unless IT explicitly funds or reserves them. Choose a classification or schedule, check the preview, then **Save changes**.
+4. For a changed estimate or review, choose **Update** to refresh the existing expense. To follow a changed register year, select **Use IT plan** or **Use Policy fallback** in the schedule. IT can also remove a retired device's replacement. Earlier snapshots stay available.
 
 Try **SW-001** in the fictional demo. Mark it **Required** and save. The required figure is $2,000 known with a pending quote. Enter `935.25` as its replacement estimate in Equipment, then update it in the plan. The required figure becomes $2,935.25.
 
 ### Finance CSV
 
-In **Finance**, choose **Latest** or a saved **Plan revision**, then **Download revision … CSV** beside the selectors. The filename includes the plan ID, revision and state. To compare versions, download each separately.
+In **Finance**, choose **Latest** or an earlier entry under **View history**, then **Download plan CSV**. Each file includes the plan ID, Finance revision, state and snapshot ID. The `revision` column stays blank until Finance first responds. A unique `snapshot_id` distinguishes multiple saves with the same revision. Download each separately to compare them.
 
 - `summary` rows use the displayed plan year. Balance is cap minus planned. Required, planned and upper gaps are separate shortfalls. A blank cap and its comparisons show `awaiting_cap`. A zero cap exports as `0.00`.
 - `quotes` rows count distinct items awaiting prices overall and within each bucket. Totals marked `incomplete` include known amounts only.
@@ -133,7 +145,7 @@ Use a unique ID across all three record types.
 1. Open **IT → Purchase requests**. Add an ID and name. Enter the type, department, purpose, quantity, unit price and target date. A new purchase requires no replacement asset.
 2. For [T1](docs/evidence/T1-purchases.md), enter two cameras at $400 each, a July 1, 2027 target date and a $120 **Annual** service fee. Choose **Save purchase details**. The fee applies once per order, starting on the target date.
 3. Under **Add IT review**, document the priority, reviewer, reason and next steps. Leave **Request decision** blank to keep the proposal open, or select **On hold**, **Approved** or **Declined**. Confirm final approval or decline before saving. A held request can be reconsidered in another dated review.
-4. In **Annual plan → Revise selections**, include the reviewed proposal or approved purchase. Check the preview and choose **Save revision**. The demo plan rises from $2,000 to $2,920. Holding or declining an included request excludes it from the next preview. Save that revision to update the plan.
+4. In **Annual plan → Revise selections**, include the reviewed proposal or approved purchase. Check the preview and choose **Save changes**. The demo plan rises from $2,000 to $2,920. Holding or declining an included request excludes it from the next preview. Save the changes to update the plan.
 
 5. After approval, reopen **IT → Purchase requests**, confirm the actual receipt date, check the receipt confirmation and choose **Record acquisition**. Only this action creates owned records. Use the issued ID buttons to open each device or subscription and **Open purchase request** to return to the order.
 
@@ -146,7 +158,7 @@ Software and service orders issue one linked record in **Subscriptions**. Orders
 1. Open **IT → Subscriptions** and add an ID and product name. Enter vendor, department, purchased and active seats, the inclusive usage window, and the per-seat rate for annual or monthly billing.
 2. Select **Renew** to keep the seat count, **Reduce** to propose fewer seats, or **Cancel** for zero. Enter the notice deadline before renewal. A blank effective date uses the renewal date. Choose **Save proposal** to review the savings.
 3. Use **Edit proposal** to make changes, then save or cancel your edits. Check the saved seat count, effective date and annualized cost. Tick the confirmation box and choose **Confirm saved terms** to lock the agreement. This demo models one confirmed change per subscription. **Evaluate as of** previews the effective seat count. **Billing schedule** shows due dates. Monthly bills use the renewal day or the last day of shorter months. Changes affect bills due on or after the effective date, with no partial-period credits.
-4. Add a dated IT review for the priority and technical reason. In **Annual plan → Revise selections**, check **Include** or **Update** for the subscription and save the revision. Only scheduled charges enter the plan. The [T4 example](docs/evidence/T4-subscriptions.md) shows the difference between annual savings and the transition year's bills.
+4. Add a dated IT review for the priority and technical reason. In **Annual plan → Revise selections**, check **Include** or **Update** for the subscription and save the changes. Only scheduled charges enter the plan. The [T4 example](docs/evidence/T4-subscriptions.md) shows the difference between annual savings and the transition year's bills.
 
 ## Two independent builds
 

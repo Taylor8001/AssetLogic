@@ -15,7 +15,7 @@ Each part below is planned work. Check the repository for actual implementation.
 
 - Taylor’s build supports a full offline transfer via one SQLite backup file. Preview an app-created backup, confirm replacement, save the prior database as a recovery file and restore atomically. Verify histories, links, financial decisions and independent edits after reopening. Reject incompatible files, stale previews and stale saves. Use disposable data to test recovery.
 
-**Pass when** IT and Finance show the same plan ID, revision and cap after switching roles, refreshing and restarting the local app. A stale save asks the user to reload.
+**Pass when** IT and Finance show the same plan ID, revision and cap after switching roles, refreshing and restarting the local app. A stale save cannot overwrite newer work. A stale cap attempt automatically reloads the plan for review.
 
 ## P1. Equipment, reviews and inventory exchange | Each build
 
@@ -48,9 +48,9 @@ Each part below is planned work. Check the repository for actual implementation.
 ## P4. Annual plan, Finance return and export | Each build
 
 1. IT assigns each relevant expense a planning year and classification. Required, other planned and contingency are mutually exclusive in one year. Keep deferred items in their future planned year. Earlier contingency can reference the same expense. Display the critical required subtotal and any unfunded critical work.
-2. Submit a dated snapshot of original line items, reasons and prices. Finance reads the submitted revision, enters a nonnegative cap (including zero) and optional explanation, then returns it. An absent cap means awaiting review.
+2. Submit a dated snapshot of original line items, reasons and prices. Until Finance responds, IT may correct and resubmit. Preserve superseded snapshots as read-only history. Finance can return a nonnegative cap (including zero) and optional explanation only on the latest pending submission. **Return cap** rechecks the reviewed snapshot before saving. If it changed, save nothing, refresh automatically and show a popup for review. Only successful returns advance the plan year's read-only revision, starting at 1. IT saves and submissions keep the existing number.
 3. IT reopens, compares against the original and revises selections. Funding a contingency removes its reserve entry and that same future replacement. The original remains available. Finance can refresh to see the revised plan. Preserve technical priority and flag unresolved critical items. Record who acted in the demo and when.
-4. Show line items behind each figure. Export a CSV with year, revision, source IDs, reasons, priority, classifications, one-time and recurring amounts, unknown flags and summary totals or a summary section. Display cap and gaps with their basis. Match the report to the selected revision.
+4. Show line items behind each figure. Export a CSV with year, Finance revision, snapshot ID, source IDs, reasons, priority, classifications, one-time and recurring amounts, unknown flags and summary totals or a summary section. Display cap and gaps with their basis. Match the report to the selected snapshot.
 
 ### Calculation contract
 
@@ -59,7 +59,7 @@ Each part below is planned work. Check the repository for actual implementation.
 - Use known components for partial sums and count distinct unpriced items by bucket. Label affected totals and gaps incomplete. For example, display “$8,400 known plus one critical quote pending.” Avoid declaring that an incomplete plan fits. Distinguish missing prices from confirmed zero.
 - Quantity multiplies unit price. An order-wide service fee applies once per due period. Keep recurring charges distinct from acquisition costs. Only include charges scheduled for the selected year. Preserve existing recurring obligations when moving a one-time replacement.
 
-**Pass when** T2, T5 and T7 agree across IT, Finance and export. A repeated form rerun cannot submit the same revision twice.
+**Pass when** T2, T5 and T7 agree across IT, Finance and export. Reruns cannot duplicate a submission or a cap.
 
 ## P5. Demonstration history and tests | Each build and final release
 
@@ -73,7 +73,7 @@ Seed a fresh database once using checked-in fictional data or a deterministic ge
 | T4 license | 50 seats at $120 per year, 18 active over 90 days, proposed 25. | $6,000 current, $3,000 proposed, $3,000 potential annual savings. Apply once upon effective renewal. |
 | T5 limits | Use T2 with $1,800, zero and blank caps. Then add a critical item with no quote. | Required gaps $200 and $2,000. Blank awaits review. Known totals carry an incomplete flag and one unknown. |
 | T6 dates | Check expired, today, day 60, day 61 and unknown, with an independent support date. | Separate flags and unchanged IT priority. A deferral preserves the policy date. |
-| T7 local handoff | Offline on one computer, IT submits T2, Finance returns $2,500, IT refreshes and revises, Finance reopens both versions and exports. Restart with the same file. Test a stale save locally. | Both roles recover the same decisions. Each CSV matches its selected revision. No duplicate seed data. Stale writes fail. Record automated and manual results separately. |
+| T7 local handoff | Offline on one computer, IT submits T2, Finance returns $2,500, IT refreshes and revises, Finance reopens both versions and exports. Restart with the same file. Test a stale save locally. | Both roles recover the same decisions. Each CSV matches its selected snapshot. No duplicate seed data. Stale writes fail. Record automated and manual results separately. |
 
 ## Selection and integration after P5
 

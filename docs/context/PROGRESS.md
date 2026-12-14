@@ -2,7 +2,7 @@
 
 **December 14, 2026 · Independent build on `main` · Due December 15 at 9:30 a.m. Central**
 
-P0–P5 workflows are implemented, including equipment planning and year selection. [Prompt 18](#2026-12-14--taylors-build--prompt-18-verification) passed T1–T6, year switching, equipment planning and SQLite recovery. All 100 tests passed after the [usability changes](#2026-12-14--taylors-build--usability-and-navigation). See [verification](#verification-log) for earlier evidence.
+P0–P5 workflows are implemented, including equipment planning and year selection. [Prompt 18](#2026-12-14--taylors-build--prompt-18-verification) passed T1–T6, year switching, equipment planning and SQLite recovery. All 108 tests passed after the [Finance revision change](#2026-12-14--taylors-build--finance-revisions). Older log entries use the previous numbering.
 
 ### Working agreements and checkout
 
@@ -35,7 +35,7 @@ Next is [prompt 19](../prompts/DEVELOPMENT_PROMPTS.md#19-rehearse-on-one-compute
 | `reviews` keyed by `review_id` | `review_panel` appends with `add_review`. Latest review date wins, then insertion order. Request decisions update status atomically with the review. |
 | `subscription_terms` and `purchase_requests` → `item_history(item_id, revision)` | `save_subscription` and `save_request` version details. `get_subscription` and `get_request` accept an item revision. |
 | `acquisition_links(request_id, position)` → unique `result_id` | Both IDs reference items. `acquire_request` checks approval and revision before issuing all records and links atomically. Use `acquired_items` and `source_request_id` to navigate. |
-| `plan_revisions(plan_id, revision)` → `plan_lines(plan_id, revision, position)` | `save_plan` appends the next snapshot. `get_plan` accepts an optional revision. [PlanRevision](../../planning.py) freezes prices, reasons and priorities. Each expense ID has one source and at most one line per year within a revision. |
+| `plan_revisions(plan_id, revision)` → `plan_lines(plan_id, revision, position)` | The existing SQLite `revision` column is the snapshot ID. `get_plan(plan_id, snapshot_id=None)` reads the latest or a specific snapshot. [PlanRevision](../../planning.py) exposes `snapshot_id` separately from `revision`, the cumulative count of returned caps for the year. Each expense has one source and at most one line per year per snapshot. |
 
 [Backup & restore](../../README.md#backup-and-restore) uses `Storage.create_backup`, `preview_backup` and `restore_backup`. [backup.py](../../backup.py) tags snapshots via SQLite `application_id`. The local `user_version` invalidates old forms after a restore. Recheck both file hashes and preserve row IDs when replacing records.
 
@@ -47,7 +47,7 @@ Next is [prompt 19](../prompts/DEVELOPMENT_PROMPTS.md#19-rehearse-on-one-compute
 - [Plan years](../../README.md#choose-a-year-or-start-a-plan) use `Storage.plan_years` and `create_plan`. One ID per year. IT can save drafts before submission. Finance skips draft revisions. Optional carry-forward reads the latest revision of the nearest prior year once, keeps future purchases and projects previously selected bills. Caps and edits stay local to each year.
 - [Subscription](../../subscriptions.py) applies confirmed seat counts by bill date. Use scheduled charges for `SUB:<id>`, keeping potential annual savings separate.
 - [PurchaseRequest](../../purchases.py) produces one `REQ:<id>` line per year. Count quantity × unit price once in the purchase year and one service fee per order per due period. Acquisition date replaces target date for new schedules. A linked `OrderSubscription` shares those bills. Never add its charges or issued asset prices again.
-- Fresh `PLAN-2027` starts at returned revision 1. `submit_plan` appends a UTC-dated submission and clears the cap. `return_cap` answers the latest submission once at the same revision. A cap never authorizes acquisition. `revise_expense` previews IT choices. Funding L1 counts it once in 2027 and clears the reserve and linked 2028 purchase. Keep unrelated bills in their due years. `save_revision` retains the cap. `select_revision` finds the preceding return for comparison.
+- Fresh `PLAN-2027` starts at returned revision 1. `submit_plan` appends a dated submission and clears the cap. `return_cap(displayed, cap_cents, reason=None)` compares the full snapshot under the write lock. Only a successful return advances the revision. A cap never authorizes acquisition. `revise_expense` previews IT choices. Funding L1 counts it once in 2027 and clears the reserve and linked 2028 purchase. Keep unrelated bills in their due years. `save_revision` appends a correction while pending and retains the cap after a return. `select_revision` finds the preceding return for comparison.
 - [money.py](../../money.py) uses integer USD cents. `summarize_plan(lines, year, cap_cents=None)` includes Critical required within required, required within planned, and contingencies only in upper. Balance equals cap minus planned. Never sum gaps. Preserve known components, distinct unpriced sources and `incomplete_fields`. Zero is confirmed. A missing cap leaves comparisons unset.
 
 ### Remaining work and verification
@@ -184,6 +184,8 @@ Consolidated the context index into [AGENTS.md](../../AGENTS.md) and renamed the
 - **Automated preflight.** Dependency check passed. On a separate disposable database, Streamlit AppTest opened IT with one item per priority, 5 items and 11 reviews. PLAN-2027 r1 Returned showed R1 required, L1 reserved with one 2028 purchase, $2,000 planned and $3,200 upper.
 - **Automated stale saves.** Four [submission tests](../../tests/test_app.py) passed in 3.897s covering a stale Finance return, an older form targeting a newer submission, a stale submit click and a stale IT revision.
 - **Manual launch before the offline check.** Taylor reported a successful launch. After a red button click, the screenshot showed IT → Equipment with RTR-001 selected and Router revision 1. Taylor found no obvious way back. The IT view selector includes Priority queue, but there is no dedicated Back button.
+- **Manual observation after the navigation update.** Taylor opened Finance and initially saw only Back to top and Download revision 1 CSV as obvious actions. Taylor then submitted the unchanged plan in IT and saw Finance become interactive. The plan ID, revision and cap are still unconfirmed.
+- **Navigation feedback.** Taylor found the link icons beside headings redundant when clicked in place and saw a use for Back to top on long pages or small screens.
 - **Offline browser observations.** Pending Taylor’s report.
 - **Failures and gaps.** No preflight failures. Manual role switching, both CSV comparisons, restart and duplicate checks remain open.
 
@@ -206,6 +208,20 @@ Added [Launch AssetLogic.bat](../../Launch%20AssetLogic.bat) and updated the REA
 - **Automated.** All 100 tests passed in 33.855s using disposable data, including [navigation](../../tests/test_navigation.py) and [purchase links and confirmations](../../tests/test_purchases.py). Type checks passed for the application entry point, views and storage. Streamlit's local test API exercised the $2,500 return, L1 deferral and Finance CSV controls for revisions 3 and 2. Existing data and evidence files stayed unchanged.
 - **Automated browser.** Edge restored the filtered queue after opening the laptop, focused the selected record, and returned to the top. At 1366 x 768 and 1024 x 768, the cap form and totals fit together. Leaving an unsaved deferral was blocked until discard. Editing LIC-210 from 25 to 24 seats hid confirmation until save and confirmed 24.
 - **Manual.** The earlier navigation observation above predates this change. Taylor's offline T7 run, CSV comparisons and restart remain pending. Restart the launcher from the same PowerShell window with the same temporary path to pick up the new theme.
+
+### 2026-12-14 | Taylor's build | Pending submission corrections
+
+- **Workflow.** [Edit submission](../../README.md#correct-a-pending-submission) previews changes. Only **Resubmit to Finance** sends a new dated revision. Earlier unanswered snapshots display as **Superseded** and keep their original CSV. Finance overview shows pending years, current balances and earlier caps. No schema changes. Taylor deferred accounts and restricted audit logging until after the course.
+- **Automated.** 105 tests passed in 31.939s on disposable databases. [UI](../../tests/test_app.py) and [storage](../../tests/test_storage.py) tests cover discard, duplicate submissions, stale saves in both roles and an intervening cap during the IT save. Type checks passed for app, views, planning and storage. Streamlit also verified a $2,000 router quote changed to $2,345 only on resubmission and an empty year required confirmation. Existing data and evidence files stayed unchanged.
+- **Automated browser.** Edge hid heading icons and retained record focus, Back to top and Back to priority queue. The cap form fit with totals at 1024 × 768. Deferring L1 before a cap changed the upper total from $3,200 on r2 to $2,000 on r3. Finance downloaded identical r2 CSV bytes before and after resubmission. Only r3 offered a cap form. The local Streamlit API also returned $2,500 on r3 and saved a further revision under that cap.
+- **Manual.** [Taylor’s T7 rehearsal](#2026-12-14--taylors-build--t7-rehearsal) remains separate. Confirm the pending 2027 revision and totals in Finance before returning the cap. Skip resubmission on that path to keep the original rehearsal numbering.
+
+### 2026-12-14 | Taylor's build | Finance revisions
+
+- **Correction.** Only Finance returns advance revision numbers. A new year has no revision until its first cap. Existing databases and backups retain their snapshot IDs and rows. [View history](../../README.md#plan-submission-and-finance-return) opens saved plans. A stale **Return cap** saves nothing, refreshes the screen and opens a comparison against the proposed cap. A successful return refreshes automatically.
+- **Automated.** All 108 tests passed in 37.945s on disposable data. [Storage](../../tests/test_storage.py) and [UI tests](../../tests/test_app.py) cover changed reasons with unchanged totals, invalid and duplicate attempts, zero caps, independent years and restart. Type checks passed for the app, views, storage, planning, plan CSV and edited tests. The local Streamlit API exercised the return, deferral and history. Existing local data and evidence were unchanged.
+- **Automated Edge.** Typing 33 in View history left Latest selected. A stale $2,500 offer showed the upper gap falling from $700 to $0 and required a fresh decision. On a separate fresh T7 run, submission stayed at revision 1. Returning $2,500 advanced it to 2. Both downloaded CSVs kept revision 2, with upper totals of $3,200 returned and $2,000 after deferral, each with one 2028 laptop. Restart preserved all rows and both views.
+- **Manual.** Taylor’s offline T7 remains pending. Follow the updated [prompt 19](../prompts/DEVELOPMENT_PROMPTS.md#19-rehearse-on-one-computer) on the same temporary database.
 
 ## Integration decisions
 

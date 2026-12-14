@@ -26,11 +26,11 @@ Guide me through T7 in one browser on one computer. Give me one observable step 
 
 Use docs/setup.md and check this build's controls first. After installation, launch on localhost with a fresh temporary SQLite path. Keep that same path through restart. Preserve my usual database. Use Demo role to switch views.
 
-1. In IT → Annual plan select 2027. On Taylor's fresh demo, PLAN-2027 starts at returned revision 1. Submit the router and laptop alone. Verify revision 2 is awaiting a cap.
-2. Switch to Finance, refresh and check 2027 and the submitted ID and revision. Return 2500 with a recognizable reason.
-3. Switch back to IT. Verify that Annual plan reopens on 2027 and refresh. Confirm the same revision, cap and reason. Check $2,000 planned, $3,200 with contingencies, $500 remaining and a $700 upper gap.
-4. Turn on Revise selections. Choose Defer for LAP-001 · L1, keep 2028 and Save revision. Confirm revision 3 retains the cap, shows $2,000 with contingencies, $500 remaining and zero gap, with one $1,200 purchase in 2028.
-5. Switch to Finance again and refresh. Under Plan revision, download Latest and Revision 2 · Returned separately. Compare both files with their respective screens. The original keeps its 2027 contingency. The revised version drops that reserve only.
+1. In IT → Annual plan select 2027. On Taylor's fresh demo, PLAN-2027 starts at returned revision 1. Submit the router and laptop alone. Verify revision 1 now shows Submitted and awaits a new cap.
+2. Switch to Finance, refresh and check 2027, the plan ID and the submitted figures. Return 2500 with a recognizable reason. Verify the screen updates automatically to Revision 2 · Returned.
+3. Switch back to IT. Verify that Annual plan reopens on 2027 and refresh. Confirm revision 2, cap and reason. Check $2,000 planned, $3,200 with contingencies, $500 remaining and a $700 upper gap.
+4. Turn on Revise selections. Choose Defer for LAP-001 · L1, keep 2028 and Save changes. Confirm the update stays under revision 2, retains the cap and shows $2,000 with contingencies, $500 remaining and zero gap, with one $1,200 purchase in 2028.
+5. Switch to Finance again and refresh. Under View history, use Download plan CSV for Latest and Revision 2 · Returned separately. Compare both files with their respective screens. Both show revision 2 with different snapshot IDs. The original keeps its 2027 contingency. The IT update drops that reserve only.
 6. Stop Streamlit and relaunch in the same terminal without creating another database. Reopen both views and verify the revisions, decisions, counts and absence of duplicate samples. Check stale saves separately with local tests.
 
 Record only observed outcomes in docs/context/PROGRESS.md. Separate offline browser observations, automated checks, failures and gaps. Do not change application code.
@@ -40,11 +40,11 @@ Record only observed outcomes in docs/context/PROGRESS.md. Separate offline brow
 
 | Switch to | Action | Expected on Taylor's demo |
 | --- | --- | --- |
-| IT | Annual plan → 2027 → Submit 2027 plan | PLAN-2027 revision 2, awaiting cap |
+| IT | Annual plan → 2027 → Submit 2027 plan | PLAN-2027 revision 1, awaiting cap |
 | Finance | Refresh → Return cap with a reason | Revision 2, $2,500 |
 | IT | Annual plan → 2027 → Refresh | $500 left, $700 upper gap |
-| IT | Revise selections → L1 → Defer → 2028 → Save revision | Revision 3, $500 left, $0 upper gap |
-| Finance | Download revision 3 CSV, then select revision 2 and download | Upper totals $2,000 and $3,200 respectively. Each has one 2028 laptop. |
+| IT | Revise selections → L1 → Defer → 2028 → Save changes | Revision 2, $500 left, $0 upper gap |
+| Finance | Download Latest CSV, then View history → Revision 2 · Returned and download | Upper totals $2,000 and $3,200 respectively. Each has one 2028 laptop. |
 | Both after restart | Reopen 2027 and compare history | Same ID, decisions and counts |
 
 The $3,200 funding alternative belongs in **T2** on separate data. Keep the live camera request out of the isolated 2027 plan.

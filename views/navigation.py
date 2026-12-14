@@ -10,11 +10,16 @@ IT_VIEWS = ("Priority queue", "Annual plan", "Equipment", *REGISTERS, "Backup & 
 
 
 def navigation_style() -> None:
-    """Give current tabs a solid background and reserve red for destructive saves."""
+    """Highlight the current tab and keep jump targets without the heading icons."""
     # The default selected tab uses the primary color as text on a faint tint,
-    # which loses contrast in dark mode. Limit overrides to our own widget keys.
+    # which loses contrast in dark mode. Scope color overrides to our widget keys.
+    # Hide only Streamlit's permalink inside a heading. Other links and the
+    # heading IDs used for keyboard focus and Back to top stay intact.
     st.html("""
         <style>
+        :is(h1, h2, h3, h4, h5, h6) a[aria-label="Link to heading"] {
+            display: none;
+        }
         :is(.st-key-it_view, .st-key-inventory, .st-key-demo_role) button[aria-checked="true"] {
             color: white !important;
             background-color: #165fa8 !important;

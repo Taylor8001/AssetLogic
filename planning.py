@@ -134,6 +134,8 @@ class Expense:
 class PlanRevision:
     """Snapshot a plan year, its multi-year schedule and any Finance response.
 
+    revision counts Finance returns for this plan, starting at zero. IT
+    saves get unique snapshot IDs even when the revision stays the same.
     Construction raises ValueError if a single expense ID refers to multiple
     source items or appears twice in one year within this revision.
     """
@@ -147,6 +149,7 @@ class PlanRevision:
     submitted_at: str | None = None  # ISO 8601 UTC, absent on undated demo history
     cap_reason: str | None = None
     returned_at: str | None = None
+    snapshot_id: int = 1
 
     def __post_init__(self):
         sources = {}
@@ -158,6 +161,15 @@ class PlanRevision:
             if key in seen:
                 raise ValueError("Duplicate expense in the same year")
             seen.add(key)
+
+    @property
+    def allows_changes(self) -> bool:
+        """Allow previews for valid plan states. Storage checks that the revision is current."""
+        if self.state == "submitted":
+            return self.cap_cents is None and self.returned_at is None and self.cap_reason is None
+        return self.state == "draft" or (
+            self.state in ("returned", "revised") and self.cap_cents is not None
+        )
 
 
 def revise_expense(
@@ -174,13 +186,16 @@ def revise_expense(
     Raise ValueError for a locked plan, an invalid action or year, or a
     schedule that cannot represent the requested change under one ID.
     """
-    if plan.state != "draft" and (plan.state not in ("returned", "revised") or plan.cap_cents is None):
-        raise ValueError("Only a draft or a plan returned by Finance can be edited.")
+    if not plan.allows_changes:
+        raise ValueError("This plan cannot be edited. Refresh and check its status.")
     if action not in ("required", "planned", "defer", "reserve"):
         raise ValueError("Choose a valid planning action.")
     moving_out = action in ("defer", "reserve")
-    if moving_out and (type(future_year) is not int or not plan.year < future_year <= 9999):
-        raise ValueError("Choose a future purchase year.")
+    target = plan.year
+    if moving_out:
+        if type(future_year) is not int or not plan.year < future_year <= 9999:
+            raise ValueError("Choose a future purchase year.")
+        target = future_year
 
     linked = {line.year: line for line in plan.lines
               if line.expense_id == expense_id and line.year >= plan.year}
@@ -195,7 +210,7 @@ def revise_expense(
         if len(future) > 1 or (future and current and current.has_purchase
                                and current.bucket != "contingency"):
             raise ValueError("Separate distinct purchases with different expense IDs.")
-        purchase = future[0] if future else current
+        purchase = future[0] if future else purchases[0]
         # Strip only the linked purchase and its earlier reserve. Leave billing in place.
         for line in purchases:
             if line.recurring_cents == 0:
@@ -203,7 +218,6 @@ def revise_expense(
             else:
                 linked[line.year] = replace(line, one_time_cents=0)
 
-        target = future_year if moving_out else plan.year
         bucket = "planned" if moving_out else action
         billing = linked.get(target)
         reclassifying = current and current.has_purchase and target == plan.year

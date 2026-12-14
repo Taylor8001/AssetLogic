@@ -65,7 +65,7 @@ class PlanCalculationTests(unittest.TestCase):
         self.assertEqual(deferred.lines, (router, original.lines[2], *charges))
         self.assertEqual(revise_expense(deferred, "L1", "reserve", 2028).lines[-1], reserve)
 
-    def test_invalid_revision_cannot_move_billing_or_edit_a_submission(self):
+    def test_reject_invalid_schedules_and_submissions_with_a_cap(self):
         with self.assertRaises(ValueError):
             revise_expense(replace(self.original, state="submitted"), "L1", "planned")
         for action, year in (("defer", 2027), ("reserve", None), ("defer", 2026)):
@@ -142,8 +142,7 @@ class PlanCalculationTests(unittest.TestCase):
     def test_invalid_money_and_duplicate_expenses_are_rejected(self):
         for invalid in (-1, 1.5, True):
             with self.subTest(invalid=invalid):
-                with self.assertRaises(ValueError):
-                    summarize_plan(self.lines, 2027, invalid)
+                self.assertRaises(ValueError, summarize_plan, self.lines, 2027, invalid)
                 with self.assertRaises(ValueError):
                     summarize_plan([replace(self.lines[0], recurring_cents=invalid)], 2027)
         with self.assertRaises(ValueError):

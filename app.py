@@ -13,7 +13,8 @@ from planning import PlanRevision
 from plan_csv import export_plan_csv
 from storage import StaleRevisionError, Storage
 from views.annual_plan import (
-    edit_selections, save_revision, select_revision, select_year, show_plan, show_schedule,
+    changed_submission, edit_selections, save_revision, select_revision, select_year,
+    show_plan, show_schedule,
 )
 from views.backup import backup_panel
 from views.dashboard import priority_queue
@@ -26,39 +27,41 @@ from views.reviews import review_register
 
 
 def return_cap(store: Storage, displayed: PlanRevision, key: str) -> None:
-    """Validate the cap and apply it to the submission Finance reviewed."""
+    """Return a cap only for the exact submission Finance has reviewed."""
     # A blank leaves the submission pending. Zero is a valid spending limit.
     amount = st.session_state[key + "_amount"].strip()
-    if not amount:
-        st.error("Enter a spending cap. Use 0 for a zero cap.")
-        return
+    cents = None
     try:
+        if not amount:
+            raise ValueError("Enter a spending cap. Use 0 for a zero cap.")
         cents = parse_dollars(amount)
+        revision = store.return_cap(displayed, cents, st.session_state[key + "_reason"])
     except ValueError as error:
-        st.error(str(error))
-        return
-    try:
-        store.return_cap(displayed.plan_id, displayed.revision, cents,
-                         st.session_state[key + "_reason"])
-    except StaleRevisionError:
-        st.warning("This submission changed. Nothing was saved. Refresh and review the latest plan.")
-    except ValueError:
-        st.error("That cap is too large to store. Enter a smaller amount.")
+        # Even a blank or invalid entry triggers a refresh. If the plan also
+        # changed, show that fact before asking for a new amount.
+        if not isinstance(error, StaleRevisionError):
+            if store.get_plan(displayed.plan_id) == displayed:
+                st.error(str(error) if cents is None else "That cap is too large to store. Enter a smaller amount.")
+                return
+            cents = None
+        st.session_state.pop(key + "_amount", None)
+        st.session_state.pop(key + "_reason", None)
+        st.session_state.changed_submission = (displayed, cents)
     else:
-        st.success(f"Returned {dollars(cents)} for {displayed.plan_id} revision {displayed.revision}. "
+        st.success(f"Returned {dollars(cents)} for {displayed.plan_id} revision {revision}. "
                    "Switch to IT and refresh the plan to review it.")
 
 
 def finance_form(store: Storage, plan: PlanRevision) -> None:
-    """Collect a spending limit and optional reason for one pending revision."""
+    """Collect a spending limit and optional reason for one pending submission."""
     # Isolate unsaved values when Finance switches years or receives a new submission.
-    key = f"cap_{plan.plan_id}_{plan.revision}"
+    key = f"cap_{plan.plan_id}_{plan.snapshot_id}"
     with st.form(key, enter_to_submit=False):
         st.subheader("Return a spending cap to IT")
         st.text_input("Spending cap (USD, required)", placeholder="2,500.00", max_chars=32,
                       key=key + "_amount")
         st.text_input("Reason (optional)", key=key + "_reason")
-        st.caption(f"This sets the final cap for {plan.plan_id} revision {plan.revision}.")
+        st.caption("Return cap checks for changes first. A successful return advances the revision automatically.")
         form_actions("Return cap", "return_cap", return_cap, (store, plan, key), prefix=key + "_")
 
 
@@ -78,19 +81,24 @@ def discard_plan(key: str) -> None:
     jump("assetlogic")
 
 
+def confirm_submission(plan: PlanRevision) -> bool:
+    """Ask for confirmation before sending a schedule with no current-year costs."""
+    if any(line.year == plan.year for line in plan.lines):
+        return True
+    st.warning(f"No expenses are scheduled for {plan.year}.")
+    return st.checkbox(f"Submit an empty {plan.year} plan for review",
+                       key=f"empty_{plan.plan_id}_{plan.snapshot_id}")
+
+
 def submission_controls(store: Storage, plan: PlanRevision) -> None:
     """Distinguish submitting a plan from sharing a revision under an existing cap."""
     revised = plan.state == "revised"
     if revised:
         st.caption("Finance can already see this revision. Request another cap only if the limit must change.")
     else:
-        st.caption("Submit these figures as a new dated revision. Finance will set a new cap.")
-    if not any(line.year == plan.year for line in plan.lines):
-        st.warning(f"No expenses are scheduled for {plan.year}. IT cannot edit a submitted plan "
-                   "until Finance responds.")
-        if not st.checkbox(f"Submit an empty {plan.year} plan for review",
-                           key=f"empty_{plan.plan_id}_{plan.revision}"):
-            return
+        st.caption("Submit these figures for a new spending cap. The revision advances when Finance responds.")
+    if not confirm_submission(plan):
+        return
     st.button(f"Request a new {plan.year} cap" if revised else f"Submit {plan.year} plan",
               key="submit", type="secondary" if revised else "primary",
               on_click=submit, args=(store, plan))
@@ -149,10 +157,15 @@ def main():
         return
 
     if role == "Finance":
+        stale = st.session_state.pop("changed_submission", None)
+        if stale:
+            displayed, proposed = stale
+            changed_submission(displayed, plan, proposed)
+        revision = f"r{plan.revision}" if plan.revision else "unassigned"
         with controls:
             st.download_button(
-                f"Download revision {plan.revision} CSV", data=export_plan_csv(plan),
-                file_name=f"{plan.plan_id}-r{plan.revision}-{plan.state}.csv",
+                "Download plan CSV", data=export_plan_csv(plan),
+                file_name=f"{plan.plan_id}-{revision}-{plan.state}-s{plan.snapshot_id}.csv",
                 mime="text/csv", on_click="ignore",
                 help=f"Includes all scheduled years. Totals and gaps cover {plan.year} only.",
             )
@@ -162,26 +175,32 @@ def main():
     if role == "Finance" and latest and plan.state == "submitted":
         overview, decision = st.columns([3, 2], gap="medium")
         with overview:
-            plan_status(plan, original, role)
+            plan_status(plan, original, role, latest)
             summary = show_plan(plan, editing=False)
         with decision:
             finance_form(store, plan)
         show_schedule(plan, original, summary, editing=False)
         return
 
-    plan_status(plan, original, role)
+    plan_status(plan, original, role, latest)
     plan_details(store, plan, original, latest, role)
 
 
-def plan_status(plan: PlanRevision, original: PlanRevision, role: str) -> None:
+def plan_status(plan: PlanRevision, original: PlanRevision, role: str, latest: bool) -> None:
     """Identify the exact snapshot, submission and any Finance response."""
     st.header(f"{plan.year} annual plan")
-    st.caption(f"{plan.plan_id} · Revision {plan.revision} · {plan.state.capitalize()}")
+    superseded = plan.state == "submitted" and not latest
+    status = "Superseded" if superseded else plan.state.capitalize()
+    revision = f"Revision {plan.revision}" if plan.revision else "No revision yet"
+    st.caption(f"{plan.plan_id} · {revision} · {status}")
     if plan.submitted_at:
         stamp = datetime.fromisoformat(plan.submitted_at)
         action = "Revised" if plan.state == "revised" else "Submitted"
         st.caption(f"{action} by IT on {stamp:%Y-%m-%d at %H:%M:%S} UTC")
-    if plan.state == "submitted":
+    if superseded:
+        st.info("IT replaced this submission before a cap was returned. Its figures and CSV "
+                "show what was originally submitted.")
+    elif plan.state == "submitted":
         st.success("Submitted to Finance. Awaiting a spending cap. " +
                    ("Switch to Finance to review it." if role == "IT" else "Review the totals before returning a cap."))
     elif plan.cap_cents is not None:
@@ -200,15 +219,26 @@ def plan_details(store: Storage, plan: PlanRevision, original: PlanRevision, lat
     draft = plan.state == "draft"
     if draft:
         st.info("IT draft. Choose Edit draft to add expenses. Finance sees the plan after submission.")
-    edit_key = f"revise_{plan.revision}"
-    editing = (latest and role == "IT" and plan.state in ("draft", "returned", "revised")
-               and st.toggle("Edit draft" if draft else "Revise selections", key=edit_key,
-                             on_change=guard_plan, args=(edit_key,)))
+    pending = plan.state == "submitted"
+    # Finance can return a cap on this same snapshot. Never carry an open
+    # correction into a different workflow under the newly returned cap.
+    edit_key = f"amend_{plan.snapshot_id}" if pending else f"revise_{plan.snapshot_id}"
+    if draft:
+        edit_label, save_label = "Edit draft", "Save draft"
+    elif pending:
+        edit_label, save_label = "Edit submission", "Resubmit to Finance"
+    else:
+        edit_label, save_label = "Revise selections", "Save changes"
+    editing = (latest and role == "IT" and plan.allows_changes
+               and st.toggle(edit_label, key=edit_key, on_change=guard_plan, args=(edit_key,)))
     # Rebuild the preview on each rerun. Bind its lines and equipment versions
     # to the save button so IT saves exactly what was displayed.
     preview = plan
     versions = {}
     if editing:
+        if pending:
+            st.caption("Finance sees the saved submission until you resubmit. "
+                       "The previous figures stay in history and the revision stays the same.")
         preview, versions = edit_selections(store, plan)
         if preview != plan:
             st.session_state.unsaved_plan = {
@@ -220,20 +250,18 @@ def plan_details(store: Storage, plan: PlanRevision, original: PlanRevision, lat
             st.subheader("Fix the selection above or discard your changes", anchor="plan-actions")
             st.button("Discard changes", on_click=discard_plan, args=(edit_key,))
             return
-    summary = show_plan(preview, editing=editing)
+    summary = show_plan(preview, editing=editing, superseded=pending and not latest)
 
     if editing:
-        if not draft:
+        if not draft and not pending:
             st.caption("Saving shares the revised schedule with Finance under the existing cap.")
+        ready = preview != plan and (not pending or confirm_submission(preview))
         with st.container(horizontal=True):
-            st.button("Save draft" if draft else "Save revision", key="save_revision",
-                      type="primary", disabled=preview == plan,
+            st.button(save_label, key="save_revision", type="primary", disabled=not ready,
                       on_click=save_revision, args=(store, preview, versions))
             st.button("Discard changes" if preview != plan else "Cancel", key="discard_plan",
                       on_click=discard_plan, args=(edit_key,))
-    elif latest and role == "Finance":
-        st.caption(f"No cap is due for {plan.year}. Select Refresh to check for changes.")
-    elif latest and plan.state in ("draft", "returned", "revised"):
+    elif latest and role == "IT" and not pending:
         submission_controls(store, plan)
     show_schedule(preview, original, summary, editing=editing)
 

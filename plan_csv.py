@@ -7,7 +7,7 @@ from planning import PlanRevision, summarize_plan
 
 
 HEADERS = (
-    "row_type", "plan_id", "revision", "state", "plan_year", "year",
+    "row_type", "plan_id", "revision", "snapshot_id", "state", "plan_year", "year",
     "measure", "amount_usd", "status", "unpriced_items",
     "source_id", "expense_id", "bucket", "priority", "one_time_usd", "recurring_usd",
     "one_time_unknown", "recurring_unknown", "reason",
@@ -38,8 +38,10 @@ def export_plan_csv(plan: PlanRevision) -> bytes:
     output = StringIO(newline="")
     writer = csv.DictWriter(output, fieldnames=HEADERS)
     writer.writeheader()
-    common = dict(plan_id=_text(plan.plan_id), revision=plan.revision, state=plan.state,
-                  plan_year=plan.year, year=plan.year)
+    # Multiple IT saves can share a Finance revision. Before the first cap
+    # there is no assigned revision, but the snapshot is still traceable.
+    common = dict(plan_id=_text(plan.plan_id), revision=plan.revision or "",
+                  snapshot_id=plan.snapshot_id, state=plan.state, plan_year=plan.year, year=plan.year)
 
     def amount(measure, cents, incomplete=False, reason=""):
         # A missing cap leaves comparisons blank. A missing quote still

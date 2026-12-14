@@ -2,8 +2,9 @@
 
 Storage owns transaction boundaries. Helpers that accept a connection use
 the caller's transaction so a record, its history and its links commit together.
-Item revisions track register edits. Plan revisions freeze the selected expenses
-so Finance can still see the prices and reasons IT originally submitted.
+Item revisions track register edits. Plan snapshots freeze the selected expenses
+so Finance can still see the prices and reasons IT originally submitted. Only
+returning a cap advances the public plan revision.
 """
 
 import json
@@ -272,13 +273,29 @@ def _latest_reviews(db):
     }
 
 
+# Existing databases use "revision" as the key joining each saved schedule
+# to its lines. Keep that key for compatibility. The public revision counts
+# Finance returns through this snapshot, including any earlier demo return.
+# Count before filtering history so older exports keep their original number.
+_PLAN_SNAPSHOTS = """
+    WITH snapshots AS (
+        SELECT plan_id, year, revision AS snapshot_id, state, cap_cents,
+               submitted_at, cap_reason, returned_at,
+               SUM(state = 'returned') OVER (
+                   PARTITION BY plan_id ORDER BY revision
+               ) AS finance_revision
+        FROM plan_revisions
+    )
+"""
+
+
 def _insert_plan(db, plan):
-    """Save a revision header and its full schedule in display order."""
+    """Save a snapshot header and its full schedule in display order."""
     db.execute(
         """INSERT INTO plan_revisions
            (plan_id, year, revision, state, cap_cents, submitted_at, cap_reason, returned_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-        (plan.plan_id, plan.year, plan.revision, plan.state, plan.cap_cents,
+        (plan.plan_id, plan.year, plan.snapshot_id, plan.state, plan.cap_cents,
          plan.submitted_at, plan.cap_reason, plan.returned_at),
     )
     # The final eight columns follow Expense's field order via astuple below.
@@ -287,19 +304,37 @@ def _insert_plan(db, plan):
            (plan_id, revision, position, source_id, expense_id, year, bucket,
             priority, reason, one_time_cents, recurring_cents)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-        ((plan.plan_id, plan.revision, i, *astuple(line))
+        ((plan.plan_id, plan.snapshot_id, i, *astuple(line))
          for i, line in enumerate(plan.lines)),
     )
 
 
-def _plan_lines(db, plan_id, revision):
+def _plan_lines(db, plan_id, snapshot_id):
     rows = db.execute(
         """SELECT source_id, expense_id, year, bucket, priority, reason,
                   one_time_cents, recurring_cents
            FROM plan_lines WHERE plan_id = ? AND revision = ? ORDER BY position""",
-        (plan_id, revision),
+        (plan_id, snapshot_id),
     )
     return tuple(Expense(*line) for line in rows)
+
+
+def _load_snapshot(db, row) -> PlanRevision:
+    """Attach the exact schedule to one row from the snapshots query."""
+    plan_id, year, snapshot_id, state, cap, submitted_at, reason, returned_at, revision = row
+    return PlanRevision(plan_id, year, revision, state, _plan_lines(db, plan_id, snapshot_id),
+                        cap, submitted_at, reason, returned_at, snapshot_id)
+
+
+def _get_plan(db, plan_id: str, snapshot_id: int | None = None) -> PlanRevision | None:
+    """Read within the caller's transaction so Finance can check and save atomically."""
+    row = db.execute(
+        _PLAN_SNAPSHOTS + """
+        SELECT * FROM snapshots WHERE plan_id = ? AND (? IS NULL OR snapshot_id = ?)
+        ORDER BY snapshot_id DESC LIMIT 1""",
+        (plan_id, snapshot_id, snapshot_id),
+    ).fetchone()
+    return _load_snapshot(db, row) if row else None
 
 
 def _carry_forward(db, year):
@@ -769,6 +804,26 @@ class Storage:
                    ) ORDER BY year DESC"""
             ))
 
+    def finance_overview(self) -> tuple[PlanRevision, ...]:
+        """Read pending requests, current schedules and prior cap decisions together.
+
+        Superseded submissions stay in revision history. Only the latest request
+        for a year needs a decision, even when earlier submissions have no cap.
+        """
+        with self._transaction() as db:
+            rows = db.execute(
+                _PLAN_SNAPSHOTS + """
+                   SELECT * FROM snapshots p
+                   WHERE state = 'returned' OR (
+                       state IN ('submitted', 'revised') AND NOT EXISTS (
+                           SELECT 1 FROM plan_revisions newer
+                           WHERE newer.plan_id = p.plan_id AND newer.revision > p.snapshot_id
+                       )
+                   )
+                   ORDER BY (state = 'submitted') DESC, year DESC, snapshot_id DESC"""
+            )
+            return tuple(_load_snapshot(db, row) for row in rows)
+
     def create_plan(self, year: int, *, carry_forward: bool = True) -> PlanRevision:
         """Start an uncapped IT draft with carried costs or an empty schedule.
 
@@ -783,58 +838,48 @@ class Storage:
                           (year, plan_id)).fetchone():
                 raise StaleRevisionError(f"A plan for {year} already exists. Open it in Plan year.")
             lines = _carry_forward(db, year) if carry_forward else ()
-            draft = PlanRevision(plan_id, year, 1, "draft", lines)
+            draft = PlanRevision(plan_id, year, 0, "draft", lines)
             _insert_plan(db, draft)
             return draft
 
-    def get_plan(self, plan_id: str, revision: int | None = None) -> PlanRevision | None:
-        """Read a specific revision or the latest, including lines for all years."""
+    def get_plan(self, plan_id: str, snapshot_id: int | None = None) -> PlanRevision | None:
+        """Read a specific saved snapshot or the latest, including all years."""
         with self._transaction() as db:
-            row = db.execute(
-                """SELECT year, revision, state, cap_cents, submitted_at, cap_reason, returned_at
-                   FROM plan_revisions
-                   WHERE plan_id = ? AND (? IS NULL OR revision = ?)
-                   ORDER BY revision DESC LIMIT 1""",
-                (plan_id, revision, revision),
-            ).fetchone()
-            if row is None:
-                return None
-            year, revision, state, cap, submitted_at, cap_reason, returned_at = row
-            lines = _plan_lines(db, plan_id, revision)
-            return PlanRevision(plan_id, year, revision, state, lines, cap, submitted_at,
-                                cap_reason, returned_at)
+            return _get_plan(db, plan_id, snapshot_id)
 
-    def plan_history(self, plan_id: str, *, include_drafts=True) -> tuple[tuple[int, str], ...]:
-        """Return (revision, state) pairs newest first, optionally hiding IT drafts."""
+    def plan_history(self, plan_id: str, *, include_drafts=True) -> tuple[tuple[int, str, int], ...]:
+        """Return (snapshot ID, state, Finance revision) newest first, optionally hiding drafts."""
         with self._transaction() as db:
             return tuple(db.execute(
-                """SELECT revision, state FROM plan_revisions
-                   WHERE plan_id = ? AND (? OR state != 'draft') ORDER BY revision DESC""",
+                _PLAN_SNAPSHOTS + """
+                   SELECT snapshot_id, state, finance_revision FROM snapshots
+                   WHERE plan_id = ? AND (? OR state != 'draft') ORDER BY snapshot_id DESC""",
                 (plan_id, include_drafts),
             ))
 
     def save_revision(self, preview: PlanRevision, *,
                       expected_equipment: dict[str, tuple[int, str]] | None = None) -> PlanRevision:
-        """Save changed lines as another IT draft or a revision under the returned cap.
+        """Append a draft, a corrected submission or an update under the returned cap.
 
-        The preview must keep the latest revision's metadata. When provided,
+        The preview must keep the latest snapshot's metadata. When provided,
         expected_equipment maps each device ID to its displayed item revision
         and review ID so a concurrent change invalidates the preview.
         """
         draft = preview.state == "draft"
-        if not draft and (preview.state not in ("returned", "revised") or preview.cap_cents is None):
-            raise ValueError("Only drafts and returned plans can be edited.")
+        if not preview.allows_changes:
+            raise ValueError("This plan cannot be edited. Refresh and check its status.")
         parent = self.get_plan(preview.plan_id)
         if parent is None or replace(parent, lines=preview.lines) != preview:
             raise StaleRevisionError("Refresh the plan before saving.")
         if parent.lines == preview.lines:
             raise ValueError("Change at least one selection before saving.")
         snapshot = replace(
-            preview, revision=preview.revision + 1, state="draft" if draft else "revised",
+            preview, snapshot_id=preview.snapshot_id + 1,
+            state=preview.state if draft or preview.state == "submitted" else "revised",
             submitted_at=None if draft else datetime.now(UTC).isoformat(timespec="seconds"),
         )
-        # save_plan checks the version again under the write lock.
-        self.save_plan(snapshot, expected_equipment=expected_equipment)
+        # Check again under the write lock in case Finance has just answered.
+        self.save_plan(snapshot, expected_equipment=expected_equipment, expected_state=parent.state)
         return snapshot
 
     def submit_plan(self, displayed: PlanRevision) -> PlanRevision:
@@ -842,24 +887,37 @@ class Storage:
         if displayed.state not in ("draft", "returned", "revised"):
             raise StaleRevisionError("This plan is already awaiting Finance review.")
         snapshot = replace(
-            displayed, revision=displayed.revision + 1, state="submitted",
+            displayed, snapshot_id=displayed.snapshot_id + 1, state="submitted",
             cap_cents=None, cap_reason=None, returned_at=None,
             submitted_at=datetime.now(UTC).isoformat(timespec="seconds"),
         )
-        # save_plan checks the revision and inserts all lines in one transaction.
-        self.save_plan(snapshot)
+        self.save_plan(snapshot, expected_state=displayed.state)
         return snapshot
 
     def save_plan(self, plan: PlanRevision, *,
-                  expected_equipment: dict[str, tuple[int, str]] | None = None) -> None:
-        """Append revision 1 or exactly the next revision, without replacing history."""
+                  expected_equipment: dict[str, tuple[int, str]] | None = None,
+                  expected_state: str | None = None) -> None:
+        """Append the next snapshot. IT cannot assign a new Finance revision."""
         with self._transaction(write=True) as db:
-            latest = db.execute(
-                "SELECT COALESCE(MAX(revision), 0) FROM plan_revisions WHERE plan_id = ?",
+            row = db.execute(
+                _PLAN_SNAPSHOTS + """
+                SELECT snapshot_id, state, finance_revision FROM snapshots
+                WHERE plan_id = ? ORDER BY snapshot_id DESC LIMIT 1""",
                 (plan.plan_id,),
-            ).fetchone()[0]
-            if plan.revision != latest + 1:
+            ).fetchone()
+            latest = row[0] if row else 0
+            if plan.snapshot_id != latest + 1:
                 raise StaleRevisionError("Reload the latest plan before saving.")
+            # A cap changes the state in place. Check after taking the write
+            # lock so a late IT correction cannot supersede a Finance response.
+            if expected_state is not None and (not row or row[1] != expected_state):
+                raise StaleRevisionError("The plan status changed. Check the Finance response.")
+            # The starter fixture may begin with one historical return.
+            if row and plan.state == "returned":
+                raise ValueError("Only Finance can return a cap on an existing plan.")
+            expected_revision = row[2] if row else int(plan.state == "returned")
+            if plan.revision != expected_revision:
+                raise StaleRevisionError("The Finance revision changed. Refresh the plan.")
             if db.execute(
                 """SELECT 1 FROM plan_revisions WHERE (plan_id = ? AND year <> ?)
                    OR (year = ? AND plan_id <> ?)""",
@@ -905,26 +963,28 @@ class Storage:
                         raise StaleRevisionError("Revise selections to use the recorded acquisition date.")
             _insert_plan(db, plan)
 
-    def return_cap(self, plan_id: str, revision: int, cap_cents: int,
-                   reason: str | None = None) -> None:
-        """Record a nonnegative cap in cents on the latest submitted revision.
+    def return_cap(self, displayed: PlanRevision, cap_cents: int, reason: str | None = None) -> int:
+        """Check the exact submission, return one cap and report the new Finance revision.
 
-        Finance answers on the same revision. A zero cap is a decision.
-        Raise StaleRevisionError for a duplicate response or an older submission.
+        Recheck under the SQLite write lock. Comparing the whole snapshot
+        catches new submissions, changed details and prior decisions even
+        when the displayed totals or Finance revision are unchanged.
         """
         if type(cap_cents) is not int or not 0 <= cap_cents <= 2**63 - 1:
             raise ValueError("A cap must fit in a nonnegative SQLite integer in cents.")
         reason = (reason or "").strip() or None
         with self._transaction(write=True) as db:
+            current = _get_plan(db, displayed.plan_id)
+            if current != displayed or displayed.state != "submitted" or displayed.cap_cents is not None:
+                raise StaleRevisionError("Review the latest submission before returning a cap.")
             result = db.execute(
                 """UPDATE plan_revisions
                    SET state = 'returned', cap_cents = ?, cap_reason = ?, returned_at = ?
                    WHERE plan_id = ? AND revision = ? AND state = 'submitted'
-                   AND cap_cents IS NULL AND revision = (
-                       SELECT MAX(revision) FROM plan_revisions WHERE plan_id = ?
-                   )""",
+                   AND cap_cents IS NULL""",
                 (cap_cents, reason, datetime.now(UTC).isoformat(timespec="seconds"),
-                 plan_id, revision, plan_id),
+                 displayed.plan_id, displayed.snapshot_id),
             )
             if result.rowcount != 1:
                 raise StaleRevisionError("Reload the latest submission before returning a cap.")
+            return displayed.revision + 1

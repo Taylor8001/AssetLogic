@@ -11,7 +11,7 @@ from money import dollars
 from planning import PlanRevision, PlanSummary, revise_expense, summarize_plan, unresolved_critical
 from purchases import OrderSubscription, PurchaseRequest
 from storage import StaleRevisionError, Storage
-from views.navigation import guard_plan
+from views.navigation import guard_plan, jump
 
 
 def _create_plan(store, year, carry):
@@ -41,7 +41,9 @@ def select_year(store: Storage, role: str, controls) -> str | None:
         return None
 
     state = st.session_state
-    pending = [str(year) for year in store.awaiting_cap()]
+    overview = store.finance_overview() if role == "Finance" else ()
+    pending = ([str(plan.year) for plan in overview if plan.state == "submitted"]
+               if role == "Finance" else [str(year) for year in store.awaiting_cap()])
     # Keep independent year choices. A new submission takes Finance to the
     # handoff, but a draft must never replace IT's choice with Finance's year.
     changed_role = state.get("year_role") != role
@@ -62,14 +64,12 @@ def select_year(store: Storage, role: str, controls) -> str | None:
     choice = controls.selectbox(
         "Plan year", list(choices), key="plan_year", format_func=year_label, width=248,
         on_change=guard_plan, args=("plan_year",),
-        help="Switching years opens the latest saved revision. Save or discard changes first.",
+        help="Switching years opens the latest saved plan. Save or discard changes first.",
     )
     if role == "Finance":
         if changed_role and previous and previous not in choices:
             st.markdown(f"**Showing {choice}.** The {previous} plan is an IT draft until submitted.")
-        others = [year for year in pending if year != choice]
-        if others:
-            st.markdown("**Also awaiting a cap** · " + ", ".join(others) + " — choose a year above.")
+        show_finance_overview(overview, pending)
     if choice == new:
         st.header("Start an annual plan")
         default = current
@@ -96,7 +96,7 @@ def select_year(store: Storage, role: str, controls) -> str | None:
 
 
 def select_revision(store: Storage, plan_id: str, role: str, controls):
-    """Return the selected revision, its comparison baseline and whether it is latest.
+    """Return a saved snapshot, its comparison baseline and whether it is latest.
 
     A revised plan uses the preceding Finance return as its baseline. Other
     states use the selected revision itself. Empty history yields (None, None, False).
@@ -105,28 +105,38 @@ def select_revision(store: Storage, plan_id: str, role: str, controls):
     if not history:
         return None, None, False
     latest = history[0][0]
-    # Each plan numbers revisions independently. Reset selection and editing
+    # Each plan numbers snapshots independently. Reset selection and editing
     # when switching to a different plan or a role with different visibility.
     if st.session_state.get("displayed_plan") != (role, plan_id):
         st.session_state.displayed_plan = (role, plan_id)
         st.session_state.pop("plan_history", None)
         st.session_state.pop(f"revise_{latest}", None)
-    revision = latest
+        st.session_state.pop(f"amend_{latest}", None)
+    snapshot_id = latest
     if len(history) > 1:
         options = {"Latest": latest}
-        options.update({f"Revision {number} · {state.capitalize()}": number
-                        for number, state in history[1:]})
-        revision = options[controls.selectbox("Plan revision", list(options), key="plan_history",
-                                              width=248, on_change=guard_plan, args=("plan_history",))]
-    plan = store.get_plan(plan_id, revision)
+        for number, state, revision in history[1:]:
+            if state == "returned":
+                label = f"Revision {revision} · Returned"
+            else:
+                status = "Superseded" if state == "submitted" else state.capitalize()
+                label = f"Snapshot {number} · {status}"
+            options[label] = number
+        selected = controls.selectbox(
+            "View history", list(options), key="plan_history", width=248, filter_mode=None,
+            help="Older snapshots are read-only. Only a returned cap advances the revision.",
+            on_change=guard_plan, args=("plan_history",),
+        )
+        snapshot_id = options[selected]
+    plan = store.get_plan(plan_id, snapshot_id)
     if plan is None:
         return None, None, False
     original = plan
     if plan.state == "revised":
         # Several IT edits can follow one return. Compare each to that submission.
-        number = next(n for n, state in history if n < revision and state == "returned")
+        number = next(n for n, state, _ in history if n < snapshot_id and state == "returned")
         original = store.get_plan(plan_id, number)
-    return plan, original, revision == latest
+    return plan, original, snapshot_id == latest
 
 
 def _include_registers(store: Storage, plan: PlanRevision) -> tuple[PlanRevision, set[str]]:
@@ -174,7 +184,7 @@ def _include_registers(store: Storage, plan: PlanRevision) -> tuple[PlanRevision
                     removed = [key for key in linked if excluded or key[1] == plan.year]
                     if removed:
                         st.info(f"{item.item_id} is excluded from this preview. "
-                                "Save the revision to remove its previous selection.")
+                                "Save the changes to remove its previous selection.")
                         for key in removed:
                             del lines[key]
                     continue
@@ -194,7 +204,7 @@ def _include_registers(store: Storage, plan: PlanRevision) -> tuple[PlanRevision
                 label += f" · {item.lifecycle_status} · {dollars(charge.one_time_cents)} once"
             label += f" · {dollars(charge.recurring_cents)} recurring"
             # Updating either the item or its review requires a fresh selection.
-            widget = f"include_{plan.revision}_{item.item_id}_{item.revision}_{reviews[-1].review_id}"
+            widget = f"include_{plan.snapshot_id}_{item.item_id}_{item.revision}_{reviews[-1].review_id}"
             if st.checkbox(label, key=widget):
                 lines[key] = charge
     return replace(plan, lines=tuple(lines.values())), acquired
@@ -221,7 +231,7 @@ def _include_equipment(store: Storage, plan: PlanRevision):
             retired = [key for key, line in lines.items() if line.source_id == item.item_id
                        and line.year >= plan.year and line.has_purchase]
             if retired and st.checkbox(f"Remove retired device replacement ({item.item_id})",
-                                       key=f"remove_{plan.revision}_{item.item_id}"):
+                                       key=f"remove_{plan.snapshot_id}_{item.item_id}"):
                 # Retirement removes the purchase. Keep any separate service
                 # charge or missing service quote on the same line.
                 for key in retired:
@@ -245,7 +255,7 @@ def _include_equipment(store: Storage, plan: PlanRevision):
         label = (f"{verb} {item.name} ({item.item_id}) · {review.priority} · "
                  f"{dollars(item.replacement_cost_cents)} · {forecast.date_source} "
                  f"{forecast.forecast_date} · {schedule}")
-        key = f"include_{plan.revision}_{item.item_id}_{item.revision}_{review.review_id}"
+        key = f"include_{plan.snapshot_id}_{item.item_id}_{item.revision}_{review.review_id}"
         if st.checkbox(label, key=key, help=review.reason):
             lines.update(changes)
             versions[item.item_id] = forecast.version
@@ -273,7 +283,7 @@ def edit_selections(store: Storage, plan: PlanRevision):
         if line.year >= plan.year:
             expenses.setdefault(line.expense_id, []).append(line)
     for expense_id, lines in expenses.items():
-        key = f"decision_{plan.revision}_{expense_id}"
+        key = f"decision_{plan.snapshot_id}_{expense_id}"
         choice, year, details = st.columns([3, 2, 4], vertical_alignment="center")
         purchases = [line for line in lines if line.has_purchase]
         actions: dict[str, Literal["forecast", "required", "planned", "defer", "reserve"] | None] = {
@@ -330,8 +340,11 @@ def save_revision(store: Storage, preview: PlanRevision, versions) -> None:
     else:
         if saved.state == "draft":
             st.success(f"Draft saved for {saved.year}. Submit when ready for Finance.")
+        elif saved.state == "submitted":
+            st.session_state.handoff_year = str(saved.year)
+            jump("assetlogic")
         else:
-            st.success(f"Revision {saved.revision} saved. Finance can refresh to see it.")
+            st.success(f"Changes saved under revision {saved.revision}. Finance can refresh to see them.")
 
 
 def _amount(summary: PlanSummary, field: str) -> str:
@@ -343,11 +356,77 @@ def _amount(summary: PlanSummary, field: str) -> str:
     return dollars(value) + suffix
 
 
+@st.dialog("The plan changed", dismissible=False)
+def changed_submission(displayed: PlanRevision, latest: PlanRevision, proposed: int | None) -> None:
+    """Compare the refreshed plan with what Finance saw, without reusing the stale cap."""
+    if latest.state == "submitted":
+        st.warning("Nothing was saved. IT updated this plan while you were reviewing it.")
+        if proposed is not None:
+            st.write(f"Check the new figures against your proposed cap of {dollars(proposed)}. "
+                     "Review the expenses, then enter a cap again.")
+        else:
+            st.write("Review the latest expenses before entering a valid cap.")
+        before = summarize_plan(displayed.lines, displayed.year, proposed)
+        after = summarize_plan(latest.lines, latest.year, proposed)
+        st.table([
+            {"Measure": name, "You reviewed": _amount(before, field), "Latest": _amount(after, field)}
+            for name, field in (
+                ("Required", "required_cents"), ("Planned", "planned_cents"),
+                ("With contingencies", "upper_cents"), ("Balance", "balance_cents"),
+                ("Upper gap", "upper_gap_cents"),
+            )
+        ], hide_index=True, alt="Earlier and refreshed plan totals compared against the unsaved spending cap.")
+        if before == after:
+            st.caption("The totals match. Check the updated line items and reasons before deciding.")
+    else:
+        st.warning("Nothing was saved. This plan already has a Finance response.")
+        st.write("The latest decision is now on screen. Your entry did not replace it.")
+    if st.button("Review latest plan", key="review_changes", type="primary"):
+        st.rerun()
+
+
+def show_finance_overview(plans: tuple[PlanRevision, ...], pending: list[str]) -> None:
+    """Put pending years first and distinguish each current plan from earlier caps."""
+    status = "Awaiting a cap for " + ", ".join(pending) if pending else "No requests awaiting a cap"
+    with st.expander(f"Finance overview · {status}", expanded=not pending):
+        if pending:
+            st.markdown("Choose a pending **Plan year** and open **Latest** to return a cap.")
+        else:
+            st.markdown("**All caught up.** The cap form appears when IT submits a plan. "
+                        "Select **Refresh** to check for new requests.")
+        rows = []
+        seen = set()
+        for plan in plans:
+            summary = summarize_plan(plan.lines, plan.year, plan.cap_cents)
+            if plan.year in seen:
+                label = "Previous cap"
+            elif plan.state == "submitted":
+                label = "Awaiting cap"
+            else:
+                label = "Revised by IT" if plan.state == "revised" else "Cap returned"
+            seen.add(plan.year)
+            rows.append({
+                "Year": str(plan.year), "Revision": str(plan.revision) if plan.revision else "None yet",
+                "Status": label,
+                "Planned": _amount(summary, "planned_cents"),
+                "Cap": dollars(plan.cap_cents) if plan.cap_cents is not None else "Pending",
+                "Balance": _amount(summary, "balance_cents"),
+            })
+        st.dataframe(rows, hide_index=True,
+                     alt="Pending requests, current planned costs, returned caps and balances by year.")
+        st.markdown("Select a year above to review its figures or download a CSV. "
+                    "**View history** appears when the year has more than one saved snapshot.")
+
+
 def _compare(original: PlanRevision, summary: PlanSummary, plan: PlanRevision, label: str):
     """Compare annual totals and show line changes across all scheduled years."""
     before = summarize_plan(original.lines, original.year, original.cap_cents)
-    start = f"Original · Revision {original.revision}"
-    st.subheader(f"Comparison with revision {original.revision}")
+    if original.state in ("draft", "submitted"):
+        start = "Saved draft" if original.state == "draft" else "Submitted plan"
+        st.subheader(f"Comparison with the {start.lower()}")
+    else:
+        start = f"Original · Revision {original.revision}"
+        st.subheader(f"Comparison with revision {original.revision}")
     st.table([
         {"Measure": name, start: _amount(before, field), label: _amount(summary, field)}
         for name, field in (
@@ -381,7 +460,7 @@ def _compare(original: PlanRevision, summary: PlanSummary, plan: PlanRevision, l
         st.caption("The schedule matches the original submission.")
 
 
-def show_plan(plan: PlanRevision, *, editing: bool) -> PlanSummary:
+def show_plan(plan: PlanRevision, *, editing: bool, superseded: bool = False) -> PlanSummary:
     """Show annual figures first so decisions can sit directly beneath the totals."""
     summary = summarize_plan(plan.lines, plan.year, plan.cap_cents)
     if editing:
@@ -399,7 +478,8 @@ def show_plan(plan: PlanRevision, *, editing: bool) -> PlanSummary:
         st.text(f"Required gap: {_amount(summary, 'required_gap_cents')}"
                 f"    |    Planned gap: {_amount(summary, 'planned_gap_cents')}")
     st.text(f"Critical required: {_amount(summary, 'critical_required_cents')}")
-    issues = unresolved_critical(plan, summary)
+    # A superseded submission can no longer receive a cap or require action.
+    issues = () if superseded else unresolved_critical(plan, summary)
     if issues:
         st.warning("Unresolved Critical work\n\n" + "\n\n".join(issues))
     return summary
@@ -408,7 +488,7 @@ def show_plan(plan: PlanRevision, *, editing: bool) -> PlanSummary:
 def show_schedule(plan: PlanRevision, original: PlanRevision, summary: PlanSummary, *, editing: bool):
     """Show the same calculated totals in comparisons and keep every linked year visible."""
     if editing or plan.state == "revised":
-        _compare(original, summary, plan, "Preview" if editing else f"Revision {plan.revision}")
+        _compare(original, summary, plan, "Preview" if editing else "IT update")
     for year in sorted({plan.year} | {line.year for line in plan.lines}):
         st.subheader(f"{year} expenses")
         rows = [

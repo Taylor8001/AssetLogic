@@ -55,7 +55,7 @@ def backup_panel(store: Storage):
         st.error("Unable to read this backup. Check the file and available disk space.")
         return
     st.write(f"**Backup contents** · {preview.items} items · {preview.reviews} IT reviews · "
-             f"{preview.revisions} plan revisions")
+             f"{preview.revisions} plan snapshots")
     st.warning("Restoring replaces all local records, including demo data. "
                "AssetLogic saves a recovery copy first. Records will not be merged.")
     st.caption(f"Destination: {store.path}")

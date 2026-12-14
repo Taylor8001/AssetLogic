@@ -14,6 +14,8 @@ from streamlit.testing.v1 import AppTest
 from planning import Item, Review, revise_expense, summarize_plan
 from purchases import PurchaseRequest
 from storage import StaleRevisionError, Storage
+from subscriptions import Subscription
+from tests.fixtures import require_record
 
 
 APP = Path(__file__).resolve().parents[1] / "app.py"
@@ -29,7 +31,7 @@ class PlanYearTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         self.store = Storage()
-        self.original = self.store.get_plan("PLAN-2027")
+        self.original = require_record(self.store.get_plan("PLAN-2027"))
 
     def open(self, finance=False):
         """Start an independent session on the chosen role's plan page."""
@@ -63,34 +65,35 @@ class PlanYearTests(unittest.TestCase):
         it.selectbox(key="decision_1_L1").select("Required").run()
         it.button(key="save_revision").click().run()
         self.assertFalse(it.exception)
-        self.assertEqual(self.store.plan_history("PLAN-2028"), ((2, "draft"), (1, "draft")))
+        self.assertEqual(self.store.plan_history("PLAN-2028"), ((2, "draft", 0), (1, "draft", 0)))
         finance.button(key="refresh").click().run()
         self.assertEqual(finance.selectbox(key="plan_year").options, ["2027"])
         it.button(key="submit").click().run()
         finance.button(key="refresh").click().run()
         self.select(finance, 2028)
-        self.assertEqual(finance.caption[0].value, "PLAN-2028 · Revision 3 · Submitted")
+        self.assertEqual(finance.caption[0].value, "PLAN-2028 · No revision yet · Submitted")
         self.assertFalse(any(s.key == "plan_history" for s in finance.selectbox))
         finance.text_input[0].set_value("1500")
         finance.button(key="return_cap").click().run()
+        self.assertEqual(finance.caption[0].value, "PLAN-2028 · Revision 1 · Returned")
         it.button(key="refresh").click().run()
         self.assertIn("$1,500.00", it.info[0].value)
         it.toggle(key="revise_3").set_value(True).run()
         it.selectbox(key="decision_3_L1").select("Fund as planned").run()
         it.button(key="save_revision").click().run()
         finance.button(key="refresh").click().run()
-        self.assertEqual(finance.caption[0].value, "PLAN-2028 · Revision 4 · Revised")
-        self.assertEqual(finance.selectbox(key="plan_history").options, ["Latest", "Revision 3 · Returned"])
+        self.assertEqual(finance.caption[0].value, "PLAN-2028 · Revision 1 · Revised")
+        self.assertEqual(finance.selectbox(key="plan_history").options, ["Latest", "Revision 1 · Returned"])
         with patch("streamlit.download_button", wraps=st.download_button) as download:
-            finance.selectbox(key="plan_history").select("Revision 3 · Returned").run()
-        self.assertEqual(download.call_args.kwargs["file_name"], "PLAN-2028-r3-returned.csv")
+            finance.selectbox(key="plan_history").select("Revision 1 · Returned").run()
+        self.assertEqual(download.call_args.kwargs["file_name"], "PLAN-2028-r1-returned-s3.csv")
         self.assertIn(b"required,1200.00,", download.call_args.kwargs["data"])
         self.select(finance, 2027)
         self.assertIn("$2,500.00", finance.info[0].value)
         self.select(finance, 2028)
         self.assertEqual(finance.selectbox(key="plan_history").value, "Latest")
         self.assertEqual(Storage().get_plan("PLAN-2027"), self.original)
-        self.assertEqual(Storage().get_plan("PLAN-2028").cap_cents, 150_000)
+        self.assertEqual(require_record(Storage().get_plan("PLAN-2028")).cap_cents, 150_000)
 
     def test_switching_years_requires_discard_and_preserves_saved_selection(self):
         self.store.create_plan(2028)
@@ -125,20 +128,20 @@ class PlanYearTests(unittest.TestCase):
         self.new(it, 2028)
         it.checkbox[0].uncheck().run()
         it.button(key="create_plan").click().run()
-        self.assertEqual(self.store.get_plan("PLAN-2028").lines, ())
+        self.assertEqual(require_record(self.store.get_plan("PLAN-2028")).lines, ())
         self.new(it, 2028)
         self.assertIn("already has a plan", it.info[0].value)
         self.assertFalse(any(b.key == "create_plan" for b in it.button))
         with self.assertRaises(StaleRevisionError):
             Storage().create_plan(2028)
-        self.assertEqual(self.store.plan_history("PLAN-2028"), ((1, "draft"),))
+        self.assertEqual(self.store.plan_history("PLAN-2028"), ((1, "draft", 0),))
         for invalid in (True, 0, 10000, 2028.5):
-            with self.assertRaises(ValueError):
-                self.store.create_plan(invalid)
+            self.assertRaises(ValueError, self.store.create_plan, invalid)
 
     def test_carry_forward_deferred_purchase_and_live_recurring_bills_once(self):
         store = self.store
         terms = store.get_subscription("LIC-210")
+        assert isinstance(terms, Subscription)
         license_line = terms.expense(2027, store.list_reviews("LIC-210")[-1])
         request = store.add_item(Item("CAM", "Cameras", department="IT", record_type="request"))
         order = PurchaseRequest("CAM", "Equipment", "Entry", 2, 40_000, "2027-07-01", 12_000, "Annual")
@@ -148,10 +151,10 @@ class PlanYearTests(unittest.TestCase):
         store.acquire_request("CAM", saved.revision + 1, "2027-07-01")
         previous = store.save_revision(replace(self.original, lines=(
             *self.original.lines, license_line, order.expense(2027, review))))
-        store.save_subscription(store.get_item("LIC-210"), replace(terms, confirmed=True))
+        store.save_subscription(require_record(store.get_item("LIC-210")), replace(terms, confirmed=True))
         draft = store.create_plan(2028)
         self.assertEqual((draft.state, draft.revision, draft.cap_cents, draft.returned_at),
-                         ("draft", 1, None, None))
+                         ("draft", 0, None, None))
         self.assertCountEqual([(r.expense_id, r.one_time_cents, r.recurring_cents) for r in draft.lines],
                               [("L1", 120_000, 0), ("SUB:LIC-210", 0, 300_000), ("REQ:CAM", 0, 12_000)])
         self.assertEqual(summarize_plan(draft.lines, 2028).planned_cents, 432_000)
@@ -167,7 +170,7 @@ class PlanYearTests(unittest.TestCase):
         with self.assertRaises(StaleRevisionError):
             self.store.submit_plan(draft)
         with self.assertRaises(StaleRevisionError):
-            self.store.save_plan(replace(saved, revision=3, year=2029))
+            self.store.save_plan(replace(saved, snapshot_id=3, year=2029))
         self.assertEqual(self.store.get_plan("PLAN-2028"), saved)
 
     def test_deferred_request_survives_opening_draft_editor(self):
@@ -199,4 +202,4 @@ class PlanYearTests(unittest.TestCase):
                 self.assertFalse(page.exception)
             self.assertIn("already exists", stale.warning[0].value)
             self.assertEqual(store.plan_years(), {2031: "PLAN-2031"})
-            self.assertEqual(store.plan_history("PLAN-2031"), ((1, "draft"),))
+            self.assertEqual(store.plan_history("PLAN-2031"), ((1, "draft", 0),))
