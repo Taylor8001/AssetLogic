@@ -8,6 +8,8 @@ from sample_data.p0 import p0_fixture
 
 
 class PlanCalculationTests(unittest.TestCase):
+    """Check annual totals in cents as IT changes linked expenses and estimates."""
+
     def setUp(self):
         _, _, self.original = p0_fixture()
         self.lines = self.original.lines
@@ -50,6 +52,8 @@ class PlanCalculationTests(unittest.TestCase):
         original = replace(self.original, lines=(
             router, reserve, replace(purchase, recurring_cents=5_000), *charges,
         ))
+        # L1 carries a purchase and a recurring fee on the same line. Only
+        # the purchase moves to 2027 when IT funds the laptop early.
         funded = revise_expense(original, "L1", "planned")
         self.assertEqual(funded.lines, (router, replace(purchase, year=2027),
                                         replace(purchase, one_time_cents=0, recurring_cents=5_000),

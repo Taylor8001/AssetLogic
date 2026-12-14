@@ -30,7 +30,20 @@ Each row matched the [test assertions](../../tests/test_planning.py). A dash mea
 | Finance refreshed and reopened | The comparison showed both totals. Revision 2 still showed the reason, submission date and time, contingency and linked future purchase. |
 | Separate billing and quote case | A $120 service bill stayed in 2028. Both roles saw a $200 known required shortfall at a $1,800 cap and an incomplete Critical amount. |
 
-The [rule tests](../../tests/test_planning.py) also kept a $50 recurring component in 2028 on the same expense ID when the purchase moved. Financial CSV and physical two-computer checks remain pending.
+The [rule tests](../../tests/test_planning.py) also kept a $50 recurring component in 2028 on the same expense ID when the purchase moved.
+
+## December 13 · Finance CSV reconciliation
+
+The [Streamlit checks](../../tests/test_app.py) captured the bytes supplied to the download button in simulated Finance sessions and compared them with both roles' screens. A separate run submitted the demo plan, returned $3,200 and funded L1 through the IT controls. Both files saved under local `output/` matched all eight measures in the comparison table.
+
+| File | Critical required | Required | Planned | Upper | Balance | Required / planned / upper gaps |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `PLAN-2027-r2-returned.csv` | $2,000 | $2,000 | $2,000 | $3,200 | $1,200 | $0 / $0 / $0 |
+| `PLAN-2027-r3-revised.csv` | $2,000 | $2,000 | $3,200 | $3,200 | $0 | $0 / $0 / $0 |
+
+Revision 2 retained the 2027 reserve and 2028 purchase. Revision 3 had one planned 2027 laptop. Downloading revision 2 again produced identical bytes. The temporary SQLite file stayed byte-for-byte unchanged across export checks.
+
+The $2,500, $1,800, zero and absent cap cases above also reconciled. With a $1,800 cap, two additional Critical lines for one source had missing prices and a known $120.34 recurring component. Each screen and the CSV showed one unpriced item, $2,120.34 known required and a −$320.34 balance marked incomplete. The CSV distinguished the blank components from a confirmed `0.00`. Manual offline T7 remains pending.
 
 ## Reproduce
 
@@ -39,7 +52,7 @@ The [rule tests](../../tests/test_planning.py) also kept a $50 recurring compone
 ```
 
 ```text
-Ran 46 tests in 10.977s
+Ran 70 tests in 21.015s
 
 OK
 ```

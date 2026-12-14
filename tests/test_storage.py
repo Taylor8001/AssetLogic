@@ -1,3 +1,5 @@
+"""Verify SQLite initialization, upgrades and transactional plan history."""
+
 import os
 import sqlite3
 import unittest
@@ -8,18 +10,23 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from planning import revise_expense
+from sample_data import demo
 from sample_data.p0 import p0_fixture
 from storage import StaleRevisionError, Storage
+from tests.fixtures.p0 import p0_store
 
 
 class StorageTests(unittest.TestCase):
+    """Check durable state across independent connections to a disposable file."""
+
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name) / "demo.sqlite3"
-        self.items, self.reviews, self.plan = p0_fixture()
+        _, _, self.plan = p0_fixture()
 
     def counts(self):
+        """Count items, reviews, revisions and lines directly, bypassing app filters."""
         with closing(sqlite3.connect(self.path)) as db:
             return db.execute(
                 """SELECT (SELECT count(*) FROM items), (SELECT count(*) FROM reviews),
@@ -29,21 +36,24 @@ class StorageTests(unittest.TestCase):
     def test_reopen_keeps_edits_and_seeds_only_once(self):
         with patch.dict(os.environ, {"ASSETLOGIC_DB_PATH": str(self.path)}):
             first = Storage()
-            self.assertEqual(self.counts(), (2, 2, 1, 3))
-            self.assertEqual(first.get_plan(self.plan.plan_id), self.plan)
-            edited = replace(self.items[0], name="IT's router")
+            self.assertEqual(self.counts(), (5, 11, 1, 3))
+            self.assertEqual(first.get_plan(self.plan.plan_id), demo.PLAN)
+            edited = replace(demo.ROUTER, name="IT's router")
+            history = first.list_reviews(edited.item_id)
+            inventory = first.list_items()
             first.save_item(edited)
-            review = replace(self.reviews[0], review_id="REV-R2", reviewed_on="2026-12-13")
+            review = replace(history[-1], review_id="REV-R2", reviewed_on="2026-12-13")
             first.add_review(review)
             second = Storage()
-            self.assertEqual(self.counts(), (2, 3, 1, 3))
-            self.assertCountEqual(second.list_items(), [replace(edited, revision=2), self.items[1]])
-            self.assertEqual(second.item_history(edited.item_id)[0].item, self.items[0])
-            self.assertEqual(second.list_reviews(edited.item_id), (self.reviews[0], review))
-            self.assertEqual(second.get_plan(self.plan.plan_id), self.plan)
+            self.assertEqual(self.counts(), (5, 12, 1, 3))
+            self.assertCountEqual(second.list_items(), [
+                replace(edited, revision=2) if item == demo.ROUTER else item for item in inventory])
+            self.assertEqual(second.item_history(edited.item_id)[0].item, demo.ROUTER)
+            self.assertEqual(second.list_reviews(edited.item_id), (*history, review))
+            self.assertEqual(second.get_plan(self.plan.plan_id), demo.PLAN)
 
     def test_submission_cap_and_history_across_connections(self):
-        it = Storage(self.path)
+        it = p0_store(self.path)
         finance = Storage(self.path)
         plan_id = self.plan.plan_id
         submitted = replace(self.plan, revision=2, state="submitted", cap_cents=None)
@@ -70,7 +80,7 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(self.counts(), (0, 0, 0, 0))
 
     def test_revision_keeps_return_terms_until_explicit_resubmission(self):
-        store = Storage(self.path)
+        store = p0_store(self.path)
         preview = revise_expense(self.plan, "L1", "planned")
         with self.assertRaises(ValueError):
             store.save_revision(self.plan)
@@ -88,7 +98,7 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(store.get_plan(saved.plan_id, 1), self.plan)
 
     def test_existing_database_gains_timestamp_without_redating_history(self):
-        Storage(self.path)
+        p0_store(self.path)
         with closing(sqlite3.connect(self.path)) as db:
             db.execute("ALTER TABLE plan_revisions DROP COLUMN submitted_at")
             db.execute("ALTER TABLE plan_revisions DROP COLUMN cap_reason")
@@ -104,7 +114,8 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(reopened.get_plan(saved.plan_id, 1), self.plan)
 
     def test_failed_line_rolls_back_entire_revision(self):
-        store = Storage(self.path)
+        store = p0_store(self.path)
+        # Fail the second line's foreign key after the header and first line insert.
         bad = replace(self.plan.lines[1], source_id="missing")
         with self.assertRaises(sqlite3.IntegrityError):
             store.save_plan(replace(self.plan, revision=2, lines=(self.plan.lines[0], bad)))

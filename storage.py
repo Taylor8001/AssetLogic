@@ -1,4 +1,10 @@
-"""Host-local SQLite persistence for IT records, reviews and plan revisions."""
+"""Persist IT records and annual plans in one local SQLite database.
+
+Storage owns transaction boundaries. Helpers that accept a connection use
+the caller's transaction so a record, its history and its links commit together.
+Item revisions track register edits. Plan revisions freeze the selected expenses
+so Finance can still see the prices and reasons IT originally submitted.
+"""
 
 import json
 import os
@@ -8,15 +14,18 @@ from dataclasses import asdict, astuple, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
+import backup
 from equipment_csv import EquipmentBatch, parse_equipment_csv
 from planning import Expense, Item, ItemChange, PlanRevision, Review
 from purchases import DECISIONS, OrderSubscription, PurchaseRequest
-from sample_data.p0 import p0_fixture
+from sample_data import demo
 from subscriptions import Subscription
 
 
 DEFAULT_DB = Path(__file__).resolve().parent / "data" / "assetlogic.sqlite3"
 
+# Fresh databases start with the same core tables as early installations.
+# _initialize_equipment then adds the register fields and item history to both.
 _SCHEMA = (
     """CREATE TABLE items (
         item_id TEXT PRIMARY KEY, name TEXT NOT NULL
@@ -56,6 +65,7 @@ _LINK_SCHEMA = """CREATE TABLE acquisition_links (
 
 
 def _order_subscription(db, item_id):
+    """Derive an issued service's bills from its parent order and acquisition date."""
     row = db.execute(
         """SELECT request_id, parent.purchase_date, parent.revision
            FROM acquisition_links
@@ -81,6 +91,8 @@ _REQUEST_SCHEMA = """CREATE TABLE purchase_requests (
 
 
 def _request(db, item_id, revision):
+    """Find the last order details saved at or before the requested item revision."""
+    # An approval changes the item revision without writing new order details.
     row = db.execute(
         """SELECT item_id, kind, purpose, quantity, unit_price_cents, target_date,
                   service_fee_cents, billing_frequency
@@ -105,6 +117,7 @@ _SUBSCRIPTION_SCHEMA = """CREATE TABLE subscription_terms (
 
 
 def _subscription(db, item_id, revision):
+    """Read seat terms as of the given item revision. Use None for the latest terms."""
     row = db.execute(
         """SELECT item_id, purchased_seats, active_seats, usage_start, usage_end, action,
                   proposed_seats, unit_price_cents, billing_period, renewal_date,
@@ -116,8 +129,21 @@ def _subscription(db, item_id, revision):
     return Subscription(*row[:-1], confirmed=bool(row[-1])) if row else None
 
 
+def _insert_subscription(db, terms, revision):
+    db.execute(
+        """INSERT INTO subscription_terms
+           (item_id, revision, purchased_seats, active_seats, usage_start, usage_end,
+            action, proposed_seats, unit_price_cents, billing_period, renewal_date,
+            notice_deadline, effective_date, confirmed)
+           VALUES (:item_id, :revision, :purchased_seats, :active_seats, :usage_start,
+                   :usage_end, :action, :proposed_seats, :unit_price_cents, :billing_period,
+                   :renewal_date, :notice_deadline, :effective_date, :confirmed)""",
+        {**asdict(terms), "revision": revision},
+    )
+
+
 class StaleRevisionError(ValueError):
-    """The record changed since the caller loaded it."""
+    """A save conflicts with stored state. Reload before retrying."""
 
 
 # Only these fixed column definitions are interpolated into SQL. Values are bound.
@@ -138,17 +164,19 @@ _EQUIPMENT_COLUMNS = {
     "revision": "INTEGER NOT NULL DEFAULT 1",
     "record_type": "TEXT NOT NULL DEFAULT 'equipment' CHECK (record_type IN ('equipment', 'subscription', 'request'))",
 }
+# Positional reads such as Item(*row) depend on the dataclass field order.
 _ITEM_FIELDS = ("item_id", "name", *_EQUIPMENT_COLUMNS)
 _ITEM_SELECT = f"SELECT {', '.join(_ITEM_FIELDS)} FROM items"
 _REVIEW_SELECT = """SELECT review_id, item_id, reviewed_on, reviewer, priority, reason,
                            owner, next_action, deadline, request_decision FROM reviews"""
 
 
-def _record_change(db, item, action):
+def _record_change(db, item, action, changed_at=None):
+    """Store the complete item at this revision for later history comparisons."""
     db.execute(
         """INSERT INTO item_history (item_id, revision, changed_at, action, snapshot)
            VALUES (?, ?, ?, ?, ?)""",
-        (item.item_id, item.revision, datetime.now(UTC).isoformat(timespec="seconds"),
+        (item.item_id, item.revision, changed_at or datetime.now(UTC).isoformat(timespec="seconds"),
          action, json.dumps(asdict(item))),
     )
 
@@ -171,15 +199,21 @@ def _get_item(db, item_id):
     return Item(*row) if row else None
 
 
-def _update_item(db, item, action):
+def _update_item(db, item, action, *, changed_at=None):
+    """Advance the item revision and record its history after the caller checks it."""
     updated = replace(item, revision=item.revision + 1)
     assignments = ", ".join(f"{field} = :{field}" for field in _ITEM_FIELDS[1:])
     db.execute(f"UPDATE items SET {assignments} WHERE item_id = :item_id", asdict(updated))
-    _record_change(db, updated, action)
+    _record_change(db, updated, action, changed_at)
     return updated
 
 
-def _write_item(db, item, *, adding=False):
+def _write_item(db, item, *, adding=False, added_at=None):
+    """Insert or edit a shared item, reserving existing IDs when adding is true.
+
+    A matching, unchanged item keeps its revision. Retirement, approval and
+    acquisition have separate workflows that enforce their own prerequisites.
+    """
     current = _get_item(db, item.item_id)
     if adding and current:
         raise ValueError("Record ID already in use. IDs must be unique across all record types.")
@@ -200,7 +234,7 @@ def _write_item(db, item, *, adding=False):
             f"VALUES ({', '.join(':' + field for field in _ITEM_FIELDS)})",
             asdict(item),
         )
-        _record_change(db, item, "Added")
+        _record_change(db, item, "Added", added_at)
         return item
     if current.record_type != item.record_type:
         raise ValueError("Cannot change the type of an existing record.")
@@ -222,7 +256,24 @@ def _insert_review(db, review):
     )
 
 
+def _latest_reviews(db):
+    """Map each reviewed item to its latest assessment by date, then insertion order."""
+    # Keep this tie-breaker in sync with list_reviews and the backup restore order.
+    return {
+        row[1]: Review(*row) for row in db.execute(
+            _REVIEW_SELECT + """ WHERE rowid IN (
+                SELECT id FROM (
+                    SELECT rowid AS id, row_number() OVER (
+                        PARTITION BY item_id ORDER BY reviewed_on DESC, rowid DESC
+                    ) AS position FROM reviews
+                ) WHERE position = 1
+            )"""
+        )
+    }
+
+
 def _insert_plan(db, plan):
+    """Save a revision header and its full schedule in display order."""
     db.execute(
         """INSERT INTO plan_revisions
            (plan_id, year, revision, state, cap_cents, submitted_at, cap_reason, returned_at)
@@ -230,6 +281,7 @@ def _insert_plan(db, plan):
         (plan.plan_id, plan.year, plan.revision, plan.state, plan.cap_cents,
          plan.submitted_at, plan.cap_reason, plan.returned_at),
     )
+    # The final eight columns follow Expense's field order via astuple below.
     db.executemany(
         """INSERT INTO plan_lines
            (plan_id, revision, position, source_id, expense_id, year, bucket,
@@ -240,12 +292,103 @@ def _insert_plan(db, plan):
     )
 
 
+def _plan_lines(db, plan_id, revision):
+    rows = db.execute(
+        """SELECT source_id, expense_id, year, bucket, priority, reason,
+                  one_time_cents, recurring_cents
+           FROM plan_lines WHERE plan_id = ? AND revision = ? ORDER BY position""",
+        (plan_id, revision),
+    )
+    return tuple(Expense(*line) for line in rows)
+
+
+def _carry_forward(db, year):
+    """Build a new year's schedule from the latest revision of the nearest prior year.
+
+    Preserve future purchases and recalculate bills from current terms for
+    previously selected subscriptions and orders. This runs once at draft
+    creation. Later changes to either plan leave the other plan intact.
+    """
+    source = db.execute(
+        """SELECT plan_id, revision FROM plan_revisions WHERE year < ?
+           ORDER BY year DESC, revision DESC LIMIT 1""", (year,)
+    ).fetchone()
+    if not source:
+        return ()
+    schedules = {}
+    for line in _plan_lines(db, *source):
+        schedules.setdefault(line.expense_id, {})[line.year] = line
+
+    lines = []
+    for expense_id, schedule in schedules.items():
+        # A reserve and a future purchase can share an expense ID. Use the
+        # closest applicable line as a template when projecting another bill.
+        previous_year = max((y for y in schedule if y <= year), default=min(schedule))
+        prior = schedule[previous_year]
+        item = _get_item(db, prior.source_id)
+        if item.lifecycle_status in ("Retired", "On hold", "Declined"):
+            continue
+        remaining = {y: line for y, line in schedule.items() if y >= year}
+        if expense_id == f"SUB:{item.item_id}":
+            terms = _subscription(db, item.item_id, item.revision)
+            if terms:
+                if not terms.bills(year):
+                    continue
+                remaining[year] = replace(prior, year=year, one_time_cents=0,
+                                          recurring_cents=terms.scheduled_cents(year))
+        elif expense_id == f"REQ:{item.item_id}":
+            order = _request(db, item.item_id, item.revision)
+            if order and item.lifecycle_status == "Acquired":
+                # The actual order supersedes any tentative deferral.
+                remaining.clear()
+                due = order.charges(year, item.purchase_date)
+                if due:
+                    remaining[year] = replace(prior, year=year, one_time_cents=due[0],
+                                              recurring_cents=due[1])
+            elif order:
+                # Keep a deferred purchase even when its original target was earlier.
+                recurring = order.recurring_cents(year)
+                if year in remaining:
+                    remaining[year] = replace(remaining[year], recurring_cents=recurring)
+                elif recurring != 0:
+                    remaining[year] = replace(prior, year=year, one_time_cents=0,
+                                              recurring_cents=recurring)
+        lines.extend(remaining.values())
+    return tuple(lines)
+
+
+def _seed_demo(db):
+    """Keep all linked demo history in the fresh schema's transaction."""
+    for item in demo.ITEMS:
+        _write_item(db, item, adding=True, added_at=demo.INITIAL_AT)
+    proposal = _update_item(db, demo.LICENSE, "Renewal proposed", changed_at=demo.PROPOSED_AT)
+    _insert_subscription(db, demo.TERMS, proposal.revision)
+    _update_item(db, demo.DEFERRED, "Edited", changed_at=demo.DEFERRED_AT)
+    for review in demo.REVIEWS:
+        _insert_review(db, review)
+    _insert_plan(db, demo.PLAN)
+
+
 class Storage:
+    """Provide short-lived connections to one persistent AssetLogic database.
+
+    Pass the revision displayed to the user when saving an edit. A restore
+    also changes the database generation, invalidating earlier write handles
+    even when the restored records happen to have the same revision numbers.
+    """
+
     def __init__(self, path: str | Path | None = None, *, seed_demo: bool = True):
+        """Open or initialize the database and upgrade recognized older schemas.
+
+        An explicit path takes precedence over ASSETLOGIC_DB_PATH and the
+        project default. Set seed_demo=False for an empty new database.
+        Existing installations keep their records regardless of this flag.
+        """
         self.path = Path(path or os.getenv("ASSETLOGIC_DB_PATH") or DEFAULT_DB).resolve()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         # Serialize the fresh-database check with schema creation and seeding.
         with self._transaction(write=True) as db:
+            self.generation = db.execute("PRAGMA user_version").fetchone()[0]
             tables = {r[0] for r in db.execute(
                 "SELECT name FROM sqlite_master WHERE type = 'table'"
             )}
@@ -287,22 +430,59 @@ class Storage:
             db.execute(_LINK_SCHEMA)
             db.execute(_SUBSCRIPTION_SCHEMA)
             if seed_demo:
-                items, reviews, plan = p0_fixture()
-                for item in items:
-                    _write_item(db, item, adding=True)
-                for review in reviews:
-                    _insert_review(db, review)
-                _insert_plan(db, plan)
+                _seed_demo(db)
 
     @contextmanager
     def _transaction(self, *, write=False):
+        """Yield a connection, commit on success and roll back on an exception."""
         with closing(sqlite3.connect(self.path, isolation_level=None)) as db:
             db.execute("PRAGMA foreign_keys = ON")
             with db:
+                # Take the writer lock before checking versions so another
+                # session cannot change the records between check and save.
                 db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+                # Construction reads the initial generation under this same lock.
+                if write and hasattr(self, "generation"):
+                    if db.execute("PRAGMA user_version").fetchone()[0] != self.generation:
+                        raise StaleRevisionError("Database restored. Refresh before saving.")
                 yield db
 
+    def create_backup(self) -> bytes:
+        """Return the complete saved dataset as a validated SQLite file in memory."""
+        with self._transaction() as db:
+            return backup.snapshot(db)
+
+    def preview_backup(self, content: bytes, *, current: bytes | None = None) -> backup.BackupPreview:
+        """Validate an upload and bind its preview to the current database snapshot.
+
+        The screen may reuse the backup bytes it already prepared for download.
+        Restore always checks a fresh snapshot before replacing any records.
+        """
+        with backup.open_backup(content) as (source, fields), self._transaction() as db:
+            return backup.describe(source, fields, db, content, current or backup.snapshot(db))
+
+    def restore_backup(self, content: bytes, preview: backup.BackupPreview) -> Path:
+        """Replace all records in one transaction and return the recovery file path.
+
+        Raise StaleRevisionError if the upload or destination changed since
+        preview. The recovery file must be written and verified before deletion.
+        """
+        with backup.open_backup(content) as (source, fields), self._transaction(write=True) as db:
+            # The write lock excludes edits. SQLite backup needs a separate reader
+            # because backing up a connection with a pending write would block.
+            current = self.create_backup()
+            if backup.describe(source, fields, db, content, current) != preview:
+                raise StaleRevisionError("Database or backup changed. Review the new preview.")
+            recovery = backup.save_recovery(self.path, current)
+            backup.replace_records(db, source)
+            # Invalidate open forms even if restored IDs and revision numbers match.
+            generation = (self.generation + 1) % (2**31)
+            db.execute(f"PRAGMA user_version = {generation}")
+        self.generation = generation
+        return recovery
+
     def list_items(self, *, retired: bool = False, record_type: str = "equipment") -> tuple[Item, ...]:
+        """List one record type by ID. Set retired=True for retired records only."""
         with self._transaction() as db:
             rows = db.execute(
                 _ITEM_SELECT + " WHERE record_type = ? AND (lifecycle_status = 'Retired') = ? ORDER BY item_id",
@@ -311,15 +491,22 @@ class Storage:
             return tuple(Item(*row) for row in rows)
 
     def get_item(self, item_id: str) -> Item | None:
+        """Return the current record, including a retired one, or None for an unknown ID."""
         with self._transaction() as db:
             return _get_item(db, item_id)
 
     def add_item(self, item: Item) -> Item:
+        """Insert a new item, rejecting IDs already used by any register or retired item."""
         with self._transaction(write=True) as db:
             return _write_item(db, item, adding=True)
 
     def equipment_csv(self, content: bytes, *, confirm: bool = False) -> EquipmentBatch:
-        """Preview by default. Confirmation validates the exact upload again under a write lock."""
+        """Preview an equipment upload or add the complete valid batch on confirmation.
+
+        Each call parses the supplied bytes. Confirmation rechecks reserved
+        IDs under the write lock in case a record was added after preview.
+        A batch with validation errors leaves the database unchanged.
+        """
         batch = parse_equipment_csv(content)
         with self._transaction(write=confirm) as db:
             batch.check_existing({row[0] for row in db.execute("SELECT item_id FROM items")})
@@ -329,11 +516,12 @@ class Storage:
         return batch
 
     def save_item(self, item: Item) -> Item:
-        """Keep the P0 upsert contract and check the version before editing."""
+        """Insert a new item or save edits against its current revision and return it."""
         with self._transaction(write=True) as db:
             return _write_item(db, item)
 
     def retire_item(self, item_id: str, revision: int) -> Item:
+        """Retire the displayed equipment revision, preserving its ID and history."""
         with self._transaction(write=True) as db:
             item = _get_item(db, item_id)
             if (item is None or item.record_type != "equipment" or item.revision != revision
@@ -342,6 +530,7 @@ class Storage:
             return _update_item(db, replace(item, lifecycle_status="Retired"), "Retired")
 
     def item_history(self, item_id: str) -> tuple[ItemChange, ...]:
+        """Return saved item snapshots in revision order, including retirement."""
         with self._transaction() as db:
             rows = db.execute(
                 """SELECT changed_at, action, snapshot FROM item_history
@@ -353,7 +542,12 @@ class Storage:
 
     def add_review(self, review: Review, *, expected_count: int | None = None,
                    expected_revision: int | None = None) -> None:
-        """Append without overwriting decisions. Reject a stale open review form."""
+        """Append an IT review and apply any request decision in the same transaction.
+
+        Supply expected_count to detect a competing review. A request decision
+        also requires the displayed item revision and cannot predate its latest
+        review. Ordinary backdated reviews remain available in history.
+        """
         with self._transaction(write=True) as db:
             item = _get_item(db, review.item_id)
             if item is None or item.lifecycle_status == "Retired":
@@ -387,20 +581,29 @@ class Storage:
             )
             return tuple(Review(*row) for row in rows)
 
-    def queue_records(self):
-        """Read the registers, latest reviews and related terms in one SQLite snapshot."""
+    def equipment_for_planning(self):
+        """Return (device, latest review, acquisition year) for each device.
+
+        The last two values may be None. Include retired devices so IT can
+        remove replacements already present in a saved plan.
+        """
         with self._transaction() as db:
-            latest = {
-                row[1]: Review(*row) for row in db.execute(
-                    _REVIEW_SELECT + """ WHERE rowid IN (
-                        SELECT id FROM (
-                            SELECT rowid AS id, row_number() OVER (
-                                PARTITION BY item_id ORDER BY reviewed_on DESC, rowid DESC
-                            ) AS position FROM reviews
-                        ) WHERE position = 1
-                    )"""
-                )
-            }
+            reviews = _latest_reviews(db)
+            issued = {result: int(day[:4]) for result, day in db.execute(
+                """SELECT result_id, purchase_date FROM acquisition_links
+                   JOIN items ON item_id = request_id"""
+            )}
+            return tuple((Item(*row), reviews.get(row[0]), issued.get(row[0]))
+                         for row in db.execute(_ITEM_SELECT + " WHERE record_type = 'equipment' ORDER BY item_id"))
+
+    def queue_records(self):
+        """Read (item, latest review, terms) together for the priority queue.
+
+        Reviews and terms may be absent. The dashboard applies the remaining
+        eligibility rules for request status and effective cancellations.
+        """
+        with self._transaction() as db:
+            latest = _latest_reviews(db)
             records = []
             for row in db.execute(_ITEM_SELECT + " WHERE lifecycle_status != 'Retired'"):
                 item = Item(*row)
@@ -414,6 +617,7 @@ class Storage:
             return tuple(records)
 
     def get_request(self, item_id: str, revision: int | None = None) -> PurchaseRequest | None:
+        """Return order details as of an item revision, or the latest by default."""
         with self._transaction() as db:
             return _request(db, item_id, revision)
 
@@ -456,13 +660,20 @@ class Storage:
             return tuple(Item(*row) for row in rows)
 
     def source_request_id(self, result_id: str) -> str | None:
+        """Return the originating request ID, or None for an independently added item."""
         with self._transaction() as db:
             row = db.execute("SELECT request_id FROM acquisition_links WHERE result_id = ?",
                              (result_id,)).fetchone()
             return row[0] if row else None
 
     def acquire_request(self, request_id: str, expected_revision: int, acquired_on: str) -> tuple[Item, ...]:
-        """Issue all records and their links once, under the same lock as the approval check."""
+        """Record receipt of an approved order and return its linked items.
+
+        Issue one device per equipment unit and one subscription for any
+        order-wide service. A software or service order issues one subscription.
+        The status change and all links commit together. A repeat raises
+        StaleRevisionError so callers can reopen the original issued records.
+        """
         with self._transaction(write=True) as db:
             item = _get_item(db, request_id)
             if not item or item.record_type != "request":
@@ -481,6 +692,8 @@ class Storage:
             issued = []
 
             def issue(base_id, name, record_type, price):
+                # A manually entered ID may already match the generated one.
+                # Keep the link authoritative even when a suffix is needed.
                 result_id = base_id
                 suffix = 1
                 while _get_item(db, result_id):
@@ -505,6 +718,11 @@ class Storage:
             return tuple(issued)
 
     def get_subscription(self, item_id: str, revision: int | None = None) -> Subscription | OrderSubscription | None:
+        """Return the order's billing schedule or the named-seat terms, if available.
+
+        The revision limit applies only to named-seat terms. A linked service
+        always uses the originating order's acquisition date and charges.
+        """
         with self._transaction() as db:
             return _order_subscription(db, item_id) or _subscription(db, item_id, revision)
 
@@ -529,17 +747,34 @@ class Storage:
                 return current
             action = "Terms confirmed" if terms.confirmed else "Renewal proposed"
             updated = _update_item(db, item, action)
-            db.execute(
-                """INSERT INTO subscription_terms
-                   (item_id, revision, purchased_seats, active_seats, usage_start, usage_end,
-                    action, proposed_seats, unit_price_cents, billing_period, renewal_date,
-                    notice_deadline, effective_date, confirmed)
-                   VALUES (:item_id, :revision, :purchased_seats, :active_seats, :usage_start,
-                           :usage_end, :action, :proposed_seats, :unit_price_cents, :billing_period,
-                           :renewal_date, :notice_deadline, :effective_date, :confirmed)""",
-                {**asdict(terms), "revision": updated.revision},
-            )
+            _insert_subscription(db, terms, updated.revision)
             return updated
+
+    def plan_years(self, *, include_drafts=True) -> dict[int, str]:
+        """Map years to plan IDs, newest first. Finance excludes draft-only years."""
+        with self._transaction() as db:
+            return dict(db.execute(
+                """SELECT DISTINCT year, plan_id FROM plan_revisions
+                   WHERE ? OR state != 'draft' ORDER BY year DESC""", (include_drafts,)
+            ))
+
+    def create_plan(self, year: int, *, carry_forward: bool = True) -> PlanRevision:
+        """Start an uncapped IT draft with carried costs or an empty schedule.
+
+        Raise StaleRevisionError if the year already has a plan, including
+        one another session created while the form was open.
+        """
+        if type(year) is not int or not 1000 <= year <= 9999:
+            raise ValueError("Enter a four-digit plan year.")
+        plan_id = f"PLAN-{year}"
+        with self._transaction(write=True) as db:
+            if db.execute("SELECT 1 FROM plan_revisions WHERE year = ? OR plan_id = ?",
+                          (year, plan_id)).fetchone():
+                raise StaleRevisionError(f"A plan for {year} already exists. Open it in Plan year.")
+            lines = _carry_forward(db, year) if carry_forward else ()
+            draft = PlanRevision(plan_id, year, 1, "draft", lines)
+            _insert_plan(db, draft)
+            return draft
 
     def get_plan(self, plan_id: str, revision: int | None = None) -> PlanRevision | None:
         """Read a specific revision or the latest, including lines for all years."""
@@ -554,43 +789,45 @@ class Storage:
             if row is None:
                 return None
             year, revision, state, cap, submitted_at, cap_reason, returned_at = row
-            rows = db.execute(
-                """SELECT source_id, expense_id, year, bucket, priority, reason,
-                          one_time_cents, recurring_cents
-                   FROM plan_lines WHERE plan_id = ? AND revision = ? ORDER BY position""",
-                (plan_id, revision),
-            )
-            lines = tuple(Expense(*line) for line in rows)
+            lines = _plan_lines(db, plan_id, revision)
             return PlanRevision(plan_id, year, revision, state, lines, cap, submitted_at,
                                 cap_reason, returned_at)
 
-    def plan_history(self, plan_id: str) -> tuple[tuple[int, str], ...]:
-        """Newest first. A run of IT revisions uses the preceding Finance return."""
+    def plan_history(self, plan_id: str, *, include_drafts=True) -> tuple[tuple[int, str], ...]:
+        """Return (revision, state) pairs newest first, optionally hiding IT drafts."""
         with self._transaction() as db:
             return tuple(db.execute(
-                "SELECT revision, state FROM plan_revisions WHERE plan_id = ? ORDER BY revision DESC",
-                (plan_id,),
+                """SELECT revision, state FROM plan_revisions
+                   WHERE plan_id = ? AND (? OR state != 'draft') ORDER BY revision DESC""",
+                (plan_id, include_drafts),
             ))
 
-    def save_revision(self, preview: PlanRevision) -> PlanRevision:
-        """Publish IT's revised selection against the same returned cap."""
-        if preview.state not in ("returned", "revised") or preview.cap_cents is None:
-            raise ValueError("A revision requires a returned plan.")
+    def save_revision(self, preview: PlanRevision, *,
+                      expected_equipment: dict[str, tuple[int, str]] | None = None) -> PlanRevision:
+        """Save changed lines as another IT draft or a revision under the returned cap.
+
+        The preview must keep the latest revision's metadata. When provided,
+        expected_equipment maps each device ID to its displayed item revision
+        and review ID so a concurrent change invalidates the preview.
+        """
+        draft = preview.state == "draft"
+        if not draft and (preview.state not in ("returned", "revised") or preview.cap_cents is None):
+            raise ValueError("Only drafts and returned plans can be edited.")
         parent = self.get_plan(preview.plan_id)
         if parent is None or replace(parent, lines=preview.lines) != preview:
-            raise StaleRevisionError("Refresh the returned plan before saving.")
+            raise StaleRevisionError("Refresh the plan before saving.")
         if parent.lines == preview.lines:
             raise ValueError("Change at least one selection before saving.")
         snapshot = replace(
-            preview, revision=preview.revision + 1, state="revised",
-            submitted_at=datetime.now(UTC).isoformat(timespec="seconds"),
+            preview, revision=preview.revision + 1, state="draft" if draft else "revised",
+            submitted_at=None if draft else datetime.now(UTC).isoformat(timespec="seconds"),
         )
         # save_plan checks the version again under the write lock.
-        self.save_plan(snapshot)
+        self.save_plan(snapshot, expected_equipment=expected_equipment)
         return snapshot
 
     def submit_plan(self, displayed: PlanRevision) -> PlanRevision:
-        """Submit exactly the displayed version, never a newer one loaded on click."""
+        """Append the displayed plan as a dated submission awaiting a new Finance cap."""
         if displayed.state not in ("draft", "returned", "revised"):
             raise StaleRevisionError("This plan is already awaiting Finance review.")
         snapshot = replace(
@@ -602,7 +839,8 @@ class Storage:
         self.save_plan(snapshot)
         return snapshot
 
-    def save_plan(self, plan: PlanRevision) -> None:
+    def save_plan(self, plan: PlanRevision, *,
+                  expected_equipment: dict[str, tuple[int, str]] | None = None) -> None:
         """Append revision 1 or exactly the next revision, without replacing history."""
         with self._transaction(write=True) as db:
             latest = db.execute(
@@ -611,6 +849,20 @@ class Storage:
             ).fetchone()[0]
             if plan.revision != latest + 1:
                 raise StaleRevisionError("Reload the latest plan before saving.")
+            if db.execute(
+                """SELECT 1 FROM plan_revisions WHERE (plan_id = ? AND year <> ?)
+                   OR (year = ? AND plan_id <> ?)""",
+                (plan.plan_id, plan.year, plan.year, plan.plan_id),
+            ).fetchone():
+                raise StaleRevisionError("Each plan year has its own plan ID. Reload the plan.")
+            if expected_equipment:
+                reviews = _latest_reviews(db)
+                for item_id, (revision, review_id) in expected_equipment.items():
+                    item = _get_item(db, item_id)
+                    review = reviews.get(item_id)
+                    if (not item or item.lifecycle_status == "Retired" or item.revision != revision
+                            or not review or review.review_id != review_id):
+                        raise StaleRevisionError(f"{item_id} or its IT review changed. Reload the register.")
             # A request may have been held or declined in another IT session.
             excluded = {row[0] for row in db.execute(
                 """SELECT item_id FROM items WHERE record_type = 'request'
@@ -618,7 +870,8 @@ class Storage:
             )}
             if any(line.source_id in excluded for line in plan.lines):
                 raise StaleRevisionError("Revise selections to remove held or declined requests.")
-            # Newly issued devices have inventory prices, not additional purchase bills.
+            # The request already pays for issued devices and their service.
+            # A later replacement can still be planned against a device ID.
             linked = {}
             acquired = {}
             for request_id, result, kind, day in db.execute(
@@ -643,7 +896,11 @@ class Storage:
 
     def return_cap(self, plan_id: str, revision: int, cap_cents: int,
                    reason: str | None = None) -> None:
-        """Return a cap exactly once for the submitted revision Finance reviewed."""
+        """Record a nonnegative cap in cents on the latest submitted revision.
+
+        Finance answers on the same revision. A zero cap is a decision.
+        Raise StaleRevisionError for a duplicate response or an older submission.
+        """
         if type(cap_cents) is not int or not 0 <= cap_cents <= 2**63 - 1:
             raise ValueError("A cap must fit in a nonnegative SQLite integer in cents.")
         reason = (reason or "").strip() or None

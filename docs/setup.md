@@ -1,16 +1,10 @@
 # Setup and launch on Windows
 
-AssetLogic uses Python, Streamlit and SQLite. One computer runs the app and stores its data. Anyone joining that running instance from a second computer only needs a browser and the host's URL.
+AssetLogic runs locally on one computer. Install the dependencies before the presentation. Both presenters use the same browser, app and SQLite file. Use fictional data. **Demo role** changes the view and provides no access control.
 
-Run all commands from the project root, the folder containing [requirements.txt](../requirements.txt). You can set up and verify the environment now. Skip the launch and two-computer steps until `app.py` exists.
+Run commands in PowerShell from the folder containing [requirements.txt](../requirements.txt). For comparison, use a separate terminal, virtual environment, database and exports per worktree. Check that `ASSETLOGIC_DB_PATH` points to different test files. Run one copy at a time or give the second a different local port.
 
-## Working with two builds
-
-Use separate project folders for Codex and Claude. Give each its own `.venv/`, SQLite database in `data/` and exports in `output/`. Switching branches in the same folder can leave those local files in place.
-
-When running both builds on one computer, use port 8501 for one and append `--server.port 8502` to the other build's single-computer launch command. For the IT and Finance demo, both browsers use the same build and port.
-
-## First time on a new host
+## First installation
 
 1. Run `py -0p` in PowerShell to list Python installations. If the launcher is unavailable or lists no versions, run `python --version`. The team suggests Python 3.12. If you only have another version, you can install 3.12 alongside it to follow these steps. For the VS Code workflow, install VS Code and Microsoft's Python extension. The initial package installation requires internet access.
 2. If you already have the project, use that folder. Otherwise, clone the repository using **Source Control → Clone Repository**, or download the project ZIP from GitHub and extract it.
@@ -44,33 +38,30 @@ Expect no broken requirements and a version number for each component. This proj
 
 ## Launch AssetLogic on one computer
 
-Open the project folder and a PowerShell terminal. Run this command each time you want to start the app.
+After installation, double-click **Launch AssetLogic.bat** beside `app.py`. The launcher uses the project's `.venv`, binds to this computer only and disables usage reporting. It opens the app in your default browser. If the browser stays closed, open the URL printed in the launcher window, usually [http://127.0.0.1:8501](http://127.0.0.1:8501).
+
+Keep the window open while you work. To stop the app, press **Ctrl+C** there and confirm if Windows asks. Closing the browser tab alone leaves the server running. Relaunch to reopen the same data. The default file is `data/assetlogic.sqlite3`. If dependencies change, repeat the installation step before going offline.
+
+For a manual start without opening a browser automatically, run this command in PowerShell from the project folder and open the URL it prints.
 
 ```powershell
-.\.venv\Scripts\python.exe -m streamlit run app.py
+.\.venv\Scripts\python.exe -m streamlit run app.py --server.address 127.0.0.1 --browser.gatherUsageStats false --server.headless true
 ```
 
-This command uses the virtual environment directly, so manual activation is optional. Open the local URL printed in the terminal, usually [http://localhost:8501](http://localhost:8501). Keep the terminal open while using the app. Press **Ctrl+C** in that terminal to stop the server.
+## Rehearse on one computer
 
-If you prefer to activate the environment for the current PowerShell session, run `.\.venv\Scripts\Activate.ps1` and then `python -m streamlit run app.py`. Use `deactivate` when finished. If school policy blocks activation scripts, use the direct command above.
-
-## Demonstrate IT and Finance on two computers
-
-1. Choose one host on a trusted network that allows the computers to reach each other. Use fictional demo data. The role selector demonstrates the workflow and provides no access control.
-2. On the host, use the following launch command in place of the single-computer command.
+For a fresh rehearsal, open a new PowerShell terminal in the project folder. Run these lines **once before launching** to use an unused temporary database and print its path.
 
 ```powershell
-.\.venv\Scripts\python.exe -m streamlit run app.py --server.address 0.0.0.0 --server.port 8501
+$env:ASSETLOGIC_DB_PATH = Join-Path $env:TEMP ("assetlogic-" + [guid]::NewGuid() + ".sqlite3")
+$env:ASSETLOGIC_DB_PATH
 ```
 
-3. Open the host's **Network URL** on the second computer. For example, if the host's network address is `192.168.1.25`, open `http://192.168.1.25:8501`. Use the actual host address. On the second computer, `localhost` points to that second computer.
-4. Open IT on one computer and Finance on the other. Submit a plan, return a spending limit and refresh the IT view to verify that both users see the same saved plan.
-
-Rehearse on the presentation network. If the network blocks connections between devices, use two separate browser sessions on the host, such as a regular window and a private window. Both can open the same local URL. This fallback demonstrates the workflow on one machine.
-
-## After pulling updates
-
-Use **Source Control → … → Pull** in VS Code. If `requirements.txt` changed, rerun the package installation command and restart the app. Keep the existing virtual environment for routine launches.
+1. Run `& '.\Launch AssetLogic.bat'` **in that same PowerShell window**. Check that the launcher shows the temporary database path. Double-clicking from File Explorer will miss this terminal's override. For the offline check, keep these instructions available on the computer.
+2. From **IT → Annual plan**, choose **2027** and submit. Switch **Demo role** to **Finance**, refresh, confirm the revision, and return `2500`.
+3. Switch back to **IT**, reopen **Annual plan**, select **2027** and refresh. Check the $500 balance and $700 gap. Under **Revise selections**, choose **Defer** for LAP-001 / L1, retain 2028 and **Save revision**.
+4. Switch to **Finance** again. Refresh and use **Plan revision** to compare and download both versions. See [prompt 19](prompts/DEVELOPMENT_PROMPTS.md#19-rehearse-on-one-computer) for the full check.
+5. Close the app tab, press **Ctrl+C** in PowerShell and confirm if asked. Rerun **only** `& '.\Launch AssetLogic.bat'` in that same terminal. Check the path again and verify the saved decisions and history. Generating another filename starts a new demo. Closing the terminal ends the temporary override. The file remains until removed or cleaned up by Windows.
 
 ## Quick troubleshooting
 
@@ -78,5 +69,5 @@ Use **Source Control → … → Pull** in VS Code. If `requirements.txt` change
 |---|---|
 | Python cannot find Streamlit | Run the package installation command with the project's `.venv` Python. |
 | The terminal cannot find `.venv\Scripts\python.exe` | Open the folder containing `requirements.txt` and check that `.venv` exists there. |
-| Streamlit cannot find `app.py` | Check the project folder and branch. The setup files alone contain no application code. |
-| The second computer shows different data | Confirm both browsers are connected to the same running host. Each separately launched copy uses its own database. |
+| Streamlit cannot find `app.py` | Open the extracted project folder containing `app.py` and `requirements.txt`. |
+| Changes appear to be missing | Check `$env:ASSETLOGIC_DB_PATH` in the launch terminal, the selected year and **Latest** revision. Refresh. IT drafts appear in IT only. |

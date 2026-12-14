@@ -11,6 +11,7 @@ from views.subscription import subscription_panel
 
 
 def _save_review(store, item, count, prefix):
+    """Append an IT review and apply any purchase decision in the same transaction."""
     state = st.session_state
     reviewed_on = state[prefix + "date"]
     deadline = state[prefix + "deadline"]
@@ -29,6 +30,8 @@ def _save_review(store, item, count, prefix):
             priority=priority, deadline=deadline.isoformat(), **details,
             request_decision=state.get(prefix + "decision"),
         )
+        # The count guards against intervening reviews. A purchase decision
+        # also depends on the version of the order the reviewer saw.
         store.add_review(review, expected_count=count, expected_revision=item.revision)
     except ValueError as error:
         st.error(str(error))
@@ -45,6 +48,11 @@ def _assessment(review: Review):
 
 
 def review_panel(store: Storage, item: Item, reviews: tuple[Review, ...], decisions=()):
+    """Display the latest assessment first and offer a new review unless retired.
+
+    Supply reviews oldest first, with ties in insertion order. The purchase
+    register supplies the allowed status changes through decisions.
+    """
     st.subheader("IT reviews")
     if reviews:
         with st.container(border=True):
@@ -85,6 +93,7 @@ def review_panel(store: Storage, item: Item, reviews: tuple[Review, ...], decisi
 
 
 def _add_record(store, record_type):
+    """Create and select the item before collecting its type-specific details."""
     record_id = st.session_state[record_type + "_id"].strip()
     name = st.session_state[record_type + "_name"].strip()
     try:

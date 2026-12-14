@@ -13,6 +13,7 @@ from subscriptions import Subscription
 
 
 def _save_proposal(store, item, key):
+    """Save proposed terms, defaulting the effective date to renewal."""
     def value(field):
         return st.session_state[key + field]
 
@@ -42,6 +43,7 @@ def _save_proposal(store, item, key):
 
 
 def _confirm(store, item, terms):
+    """Confirm the saved proposal independently of any unsaved form edits."""
     try:
         store.save_subscription(item, replace(terms, confirmed=True))
     except ValueError as error:
@@ -89,8 +91,11 @@ def _proposal_form(store, item, terms):
 
 
 def subscription_panel(store: Storage, item: Item):
+    """Show billing for a linked order or manage an independent seat agreement."""
     terms = store.get_subscription(item.item_id, item.revision)
     if isinstance(terms, OrderSubscription):
+        # The request owns this schedule. A second seat proposal would allow
+        # the same service to enter planning through two different records.
         request = terms.request
         st.text(f"Acquired {terms.acquired_on} through purchase request {request.item_id}")
         if request.billing_frequency == "None":
@@ -119,6 +124,8 @@ def subscription_panel(store: Storage, item: Item):
             f"({terms.usage_start} to {terms.usage_end})")
     st.text(f"Notice by {terms.notice_deadline}   |   Renewal {terms.renewal_date}"
             f"   |   Effective {terms.effective_date}")
+    # The evaluation date controls the annualized comparison. The billing
+    # schedule below evaluates the confirmed terms on each actual due date.
     applied = terms.confirmed and today.isoformat() >= terms.effective_date
     current, proposed, savings = st.columns(3)
     current.metric("Current annualized cost", dollars(terms.annual_cost(terms.seats_on(today))))

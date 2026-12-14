@@ -10,6 +10,7 @@ from purchases import DECISIONS, FREQUENCIES, KINDS, PurchaseRequest
 
 
 def _save_request(store, item, key):
+    """Save proposed order details separately from approval and acquisition."""
     def value(field):
         return st.session_state[key + field]
 
@@ -19,6 +20,8 @@ def _save_request(store, item, key):
         price = value("unit").strip()
         fee = value("fee").strip()
         period = value("frequency")
+        # With no service a blank fee means zero. For a recurring service
+        # it means the quote is still outstanding.
         request = PurchaseRequest(
             item.item_id, value("kind"), value("purpose").strip(), value("quantity"),
             parse_dollars(price) if price else None, target.isoformat() if target else "",
@@ -62,6 +65,7 @@ def _form(store, item, request):
 
 
 def _acquire(store, item, key):
+    """Record receipt against the approved revision and issue the linked records."""
     day = st.session_state[key]
     try:
         store.acquire_request(item.item_id, item.revision, day.isoformat() if day else "")
@@ -72,6 +76,7 @@ def _acquire(store, item, key):
 
 
 def _acquisition_panel(store, item, request):
+    """Offer receipt entry for approved orders and show issued IDs after acquisition."""
     if item.lifecycle_status == "Acquired":
         st.subheader(f"Issued records · {item.purchase_date}")
         for result in store.acquired_items(item.item_id):
@@ -95,6 +100,11 @@ def _acquisition_panel(store, item, request):
 
 
 def purchase_panel(store, item):
+    """Show order costs and return the decisions available to the IT review form.
+
+    Before details are saved, return an empty tuple. Once acquired, the
+    receipt date determines the year and service schedule shown here.
+    """
     request = store.get_request(item.item_id, item.revision)
     if not request:
         st.caption("New purchase · No existing asset or replacement required.")

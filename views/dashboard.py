@@ -21,10 +21,12 @@ def _clear_filters():
 
 
 def _choose_priority(level):
+    """Toggle a count button and the priority dropdown together."""
     st.session_state.queue_priority = None if st.session_state.queue_priority == level else level
 
 
 def _open_record(item: Item):
+    """Set the destination register and record before Streamlit redraws the page."""
     if item.record_type == "equipment":
         st.session_state.it_view = "Equipment"
         st.session_state.inventory = "Active"
@@ -78,6 +80,7 @@ def _table_row(entry):
 
 
 def priority_queue(store: Storage):
+    """Show the current IT workload and let users open a matching record."""
     entries = build_queue(store.queue_records(), date.today())
     heading, clear = st.columns([5, 1], vertical_alignment="center")
     heading.header("IT priority queue")
@@ -93,6 +96,8 @@ def priority_queue(store: Storage):
 
     scoped = filter_queue(entries, search=query, record_type=TYPES.get(kind_label),
                           department=team, status=state)
+    # Apply priority only to the results so the other counts stay available
+    # when the user switches between levels.
     counts = Counter(entry.priority for entry in scoped)
     st.caption("Select a count to filter by priority. Counts reflect the search, type, department and status.")
     _priority_chart(counts, level)

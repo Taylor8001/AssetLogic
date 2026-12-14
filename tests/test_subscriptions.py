@@ -15,6 +15,7 @@ from streamlit.testing.v1 import AppTest
 from planning import Item, Review, summarize_plan
 from storage import StaleRevisionError, Storage
 from subscriptions import Subscription
+from tests.fixtures.p0 import p0_store
 
 
 APP = Path(__file__).resolve().parents[1] / "app.py"
@@ -26,6 +27,8 @@ T4 = Subscription(ITEM.item_id, 50, 18, "2027-01-01", "2027-03-31", "Reduce", 25
 
 
 class SubscriptionRules(unittest.TestCase):
+    """Distinguish potential annual savings from charges due on each billing date."""
+
     def test_t4_proposal_confirmation_and_effective_renewal(self):
         self.assertEqual(T4.usage_days, 90)
         self.assertEqual(T4.annual_cost(T4.purchased_seats), 600_000)
@@ -52,6 +55,7 @@ class SubscriptionRules(unittest.TestCase):
         self.assertEqual((line.one_time_cents, line.recurring_cents), (0, 450_000))
         self.assertEqual(summarize_plan([line], 2027).planned_cents, 450_000)
         self.assertEqual(confirmed.scheduled_cents(2028), 300_000)
+        # February's shorter month must leave the March billing day at the 31st.
         month_end = replace(monthly, renewal_date="2027-07-31")
         self.assertEqual([day.day for day, _, _ in month_end.bills(2028)][:3], [31, 29, 31])
 
@@ -80,6 +84,8 @@ class SubscriptionRules(unittest.TestCase):
 
 
 class SubscriptionWorkflow(unittest.TestCase):
+    """Follow proposals through confirmation and inclusion in saved plan revisions."""
+
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -87,7 +93,7 @@ class SubscriptionWorkflow(unittest.TestCase):
         env = patch.dict(os.environ, {"ASSETLOGIC_DB_PATH": str(self.path)})
         env.start()
         self.addCleanup(env.stop)
-        self.store = Storage(self.path)
+        self.store = p0_store(self.path)
         self.store.add_item(ITEM)
         self.store.add_review(REVIEW)
 
@@ -160,6 +166,7 @@ class SubscriptionWorkflow(unittest.TestCase):
         item = self.store.save_subscription(ITEM, monthly)
         app = AppTest.from_file(str(APP), default_timeout=60).run()
         app.radio(key="it_view").set_value("Annual plan").run()
+        # Confirm between saves. Only the second preview uses 25 seats from July on.
         for revision, amount in ((1, 600_000), (2, 450_000)):
             app.toggle(key=f"revise_{revision}").set_value(True).run()
             app.checkbox[0].check().run()

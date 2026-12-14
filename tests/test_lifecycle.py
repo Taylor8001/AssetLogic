@@ -12,7 +12,10 @@ AS_OF = date(2027, 2, 28)
 
 
 class LifecycleTests(unittest.TestCase):
+    """Check date boundaries independently of IT's priority and planned replacement."""
+
     def test_t6_independent_warranty_and_support_boundaries(self):
+        # April 29 is exactly 60 days after AS_OF, the last day inside "Due soon".
         cases = [
             ("2027-02-27", "Expired"),
             ("2027-02-28", "Due soon"),

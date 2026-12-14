@@ -11,7 +11,7 @@ December 13, 2026 · Taylor's build. [Dashboard tests](../../tests/test_dashboar
 | Open and edit | The queue opened the selected record in each register. After a second session saved a High review for SW-1, Refresh changed Critical from 3 to 2 and High from 0 to 1. Reopening showed both decisions. |
 | Empty or completed work | An empty database showed five zero counts. Retired equipment, closed requests and effective cancellations were excluded. Newly acquired devices appeared under Unreviewed. |
 
-The automated checks inspected Streamlit controls, table contents and chart configuration. Browser layout and physical two-computer rehearsal remain for human review.
+The automated checks inspected Streamlit controls, table contents and chart configuration. Browser layout and the one-computer rehearsal remain for human review.
 
 ```powershell
 .\.venv\Scripts\python.exe -B -m unittest discover -s tests -v

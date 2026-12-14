@@ -1,23 +1,34 @@
+"""Exercise IT submissions, Finance decisions and CSV downloads through Streamlit."""
+
+import csv
 import os
 import sqlite3
 import unittest
 from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime
+from decimal import Decimal
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+import streamlit as st
 from streamlit.testing.v1 import AppTest
 
+from money import dollars
+from planning import revise_expense
 from sample_data.p0 import p0_fixture
 from storage import Storage
+from tests.fixtures.p0 import p0_store
 
 
 APP = Path(__file__).resolve().parents[1] / "app.py"
 
 
 class SubmissionTests(unittest.TestCase):
+    """Run independent Streamlit sessions against the same two-device SQLite file."""
+
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -26,9 +37,10 @@ class SubmissionTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         self.items, self.reviews, self.seed = p0_fixture()
-        self.store = Storage(self.path)
+        self.store = p0_store(self.path)
 
     def open_app(self):
+        """Open IT's annual plan in a new session with fresh widget state."""
         # Allow for the first cold Streamlit/table import on Windows.
         app = AppTest.from_file(str(APP), default_timeout=60).run()
         app.radio(key="it_view").set_value("Annual plan").run()
@@ -36,16 +48,124 @@ class SubmissionTests(unittest.TestCase):
         return app
 
     def open_finance(self):
+        """Switch a separate session to Finance so the IT form stays open."""
         finance = self.open_app()
         finance.radio[0].set_value("Finance").run()
         self.assertFalse(finance.exception)
         return finance
 
     def send_cap(self, finance, amount, reason=""):
+        """Submit raw text through the form so validation runs for every cap."""
         finance.text_input[0].set_value(amount)
         finance.text_input[1].set_value(reason)
         finance.button(key="return_cap").click().run()
         self.assertFalse(finance.exception)
+
+    def check_export(self, it, finance, plan):
+        """Read the bytes supplied to the real download widget and compare both screens."""
+        before = self.path.read_bytes()
+        it.button(key="refresh").click().run()
+        with patch("streamlit.download_button", wraps=st.download_button) as download:
+            finance.button(key="refresh").click().run()
+        self.assertFalse(finance.exception)
+        download.assert_called_once()
+        args = download.call_args.kwargs
+        self.assertEqual(args["file_name"], f"{plan.plan_id}-r{plan.revision}-{plan.state}.csv")
+        self.assertEqual(args["mime"], "text/csv")
+        rows = list(csv.DictReader(StringIO(args["data"].decode("utf-8"), newline="")))
+        self.assertEqual({(r["plan_id"], r["revision"], r["state"], r["plan_year"]) for r in rows},
+                         {(plan.plan_id, str(plan.revision), plan.state, str(plan.year))})
+        totals = {r["measure"]: r for r in rows if r["row_type"] == "summary"}
+        quotes = {r["bucket"] or "all": r["unpriced_items"] for r in rows if r["row_type"] == "quotes"}
+        lines = [r for r in rows if r["row_type"] == "line"]
+
+        def displayed(measure):
+            row = totals[measure]
+            value = dollars(int(Decimal(row["amount_usd"]) * 100))
+            return value + (" (incomplete)" if row["status"] == "incomplete" else "")
+
+        for page in (it, finance):
+            self.assertFalse(page.exception)
+            self.assertEqual(page.caption[0].value,
+                             f"{plan.plan_id} · Revision {plan.revision} · {plan.state.capitalize()}")
+            self.assertEqual([m.value for m in page.metric],
+                             [displayed(k) for k in ("required", "planned", "upper")])
+            self.assertEqual(page.text[-1].value, f"Critical required: {displayed('critical_required')}")
+            if plan.cap_cents is None:
+                self.assertIn("Awaiting", page.success[0].value)
+                for key in ("cap", "balance", "required_gap", "planned_gap", "upper_gap"):
+                    self.assertEqual((totals[key]["amount_usd"], totals[key]["status"]), ("", "awaiting_cap"))
+            else:
+                self.assertIn(displayed("cap"), page.info[0].value)
+                self.assertEqual(page.text[-3].value,
+                                 f"Balance after planned costs: {displayed('balance')}"
+                                 f"    |    Gap with contingencies: {displayed('upper_gap')}")
+                self.assertEqual(page.text[-2].value, f"Required gap: {displayed('required_gap')}"
+                                 f"    |    Planned gap: {displayed('planned_gap')}")
+            if quotes["all"] != "0":
+                self.assertIn(f"Items with pending quotes: {quotes['all']}.", page.warning[0].value)
+        finance.download_button[0].click().run()
+        self.assertFalse(finance.exception)
+        self.assertEqual(self.path.read_bytes(), before)
+        return args["data"], totals, quotes, lines
+
+    def test_t2_finance_csv_reconciles_original_revision_and_history(self):
+        it, finance = self.open_app(), self.open_finance()
+        _, totals, _, _ = self.check_export(it, finance, self.seed)
+        self.assertEqual((totals["balance"]["amount_usd"], totals["upper_gap"]["amount_usd"]),
+                         ("500.00", "700.00"))
+        submitted = self.store.submit_plan(self.seed)
+        self.store.return_cap(submitted.plan_id, submitted.revision, 320_000, "Fund both, if needed")
+        original = self.store.get_plan(submitted.plan_id)
+        first, totals, _, lines = self.check_export(it, finance, original)
+        self.assertEqual(totals["cap"]["reason"], original.cap_reason)
+        self.assertEqual(totals["planned"]["amount_usd"], "2000.00")
+        self.assertEqual(totals["balance"]["amount_usd"], "1200.00")
+        self.assertEqual([(r["source_id"], r["expense_id"], r["year"], r["bucket"], r["one_time_usd"])
+                          for r in lines], [
+            ("RTR-001", "R1", "2027", "required", "2000.00"),
+            ("LAP-001", "L1", "2027", "contingency", "1200.00"),
+            ("LAP-001", "L1", "2028", "planned", "1200.00"),
+        ])
+        revised = self.store.save_revision(revise_expense(original, "L1", "planned"))
+        second, totals, _, lines = self.check_export(it, finance, revised)
+        self.assertNotEqual(first, second)
+        self.assertEqual(totals["planned"]["amount_usd"], "3200.00")
+        self.assertEqual(totals["balance"]["amount_usd"], "0.00")
+        self.assertEqual([(r["expense_id"], r["year"], r["bucket"]) for r in lines],
+                         [("R1", "2027", "required"), ("L1", "2027", "planned")])
+        for page in (it, finance):
+            page.selectbox(key="plan_history").select("Revision 2 · Returned").run()
+        self.assertEqual(self.check_export(it, finance, original)[0], first)
+
+    def test_t5_finance_csv_caps_and_partial_quotes(self):
+        it, finance = self.open_app(), self.open_finance()
+        plan = self.seed
+        for cap, gap in ((0, "2000.00"), (180_000, "200.00")):
+            pending = self.store.submit_plan(plan)
+            self.check_export(it, finance, pending)
+            self.store.return_cap(pending.plan_id, pending.revision, cap)
+            plan = self.store.get_plan(pending.plan_id)
+            _, totals, _, _ = self.check_export(it, finance, plan)
+            self.assertEqual(totals["required_gap"]["amount_usd"], gap)
+
+        reason = 'Support, "urgent"\nNew quote needed'
+        # Q1 and Q2 have different missing amounts but count as one unpriced source.
+        quote = replace(plan.lines[0], expense_id="Q1", one_time_cents=None,
+                        recurring_cents=12_034, reason=reason)
+        other = replace(quote, expense_id="Q2", one_time_cents=0, recurring_cents=None)
+        revised = self.store.save_revision(replace(plan, lines=(*plan.lines, quote, other)))
+        _, totals, quotes, lines = self.check_export(it, finance, revised)
+        self.assertEqual(quotes, {"all": "1", "required": "1", "planned": "0", "contingency": "0"})
+        self.assertEqual(totals["required"]["amount_usd"], "2120.34")
+        self.assertEqual(totals["balance"]["amount_usd"], "-320.34")
+        self.assertEqual({r["status"] for k, r in totals.items() if k != "cap"}, {"incomplete"})
+        self.assertEqual([(r["reason"], r["priority"], r["one_time_usd"], r["one_time_unknown"],
+                           r["recurring_usd"], r["recurring_unknown"]) for r in lines
+                          if r["expense_id"].startswith("Q")], [
+            (reason, "Critical", "", "True", "120.34", "False"),
+            (reason, "Critical", "0.00", "False", "", "True"),
+        ])
 
     def test_finance_round_trip_and_stale_return(self):
         it = self.open_app()
@@ -101,6 +221,7 @@ class SubmissionTests(unittest.TestCase):
     def test_old_form_cannot_return_cap_to_newer_submission(self):
         original = self.store.submit_plan(self.seed)
         stale = self.open_finance()
+        # Advance the plan behind the open form to simulate a late Finance click.
         self.store.return_cap(original.plan_id, original.revision, 100_025, "First")
         latest = self.store.submit_plan(self.store.get_plan(original.plan_id))
         self.send_cap(stale, "4000", "Old form")

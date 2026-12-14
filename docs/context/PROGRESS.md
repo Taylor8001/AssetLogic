@@ -1,18 +1,18 @@
 # AssetLogic | Taylor's development handoff
 
-**December 13, 2026 · Independent build on `main` · Due December 15 at 9:30 a.m. Central**
+**December 14, 2026 · Independent build on `main` · Due December 15 at 9:30 a.m. Central**
 
-P0 works locally, P1–P3 are implemented and P4 is partial. **68 tests passed in 15.076s** on this checkout. The [candidate log](#candidate-log) preserves all 14 development prompts. Earlier next steps are historical. See [verification](#verification-log) for evidence.
+P0–P5 workflows are implemented, including equipment planning and year selection. [Prompt 18](#2026-12-14--taylors-build--prompt-18-verification) passed T1–T6, year switching, equipment planning and SQLite recovery. All 93 tests passed in 25.684s. See [verification](#verification-log) for earlier evidence.
 
 ### Working agreements and checkout
 
-- Taylor uses GPT/Codex for all of P0–P5 and Claude Code to polish this same build. This supersedes the feature split and tool assignments in earlier guidance, including [AGENTS.md](../../AGENTS.md) and [CLAUDE.md](../../CLAUDE.md).
-- Each partner builds the complete application in a separate repository. Compare two downloaded ZIPs with equivalent inputs and isolated databases. Choose a base and selectively integrate features for P6. No shared branch or repository merge is required.
-- Taylor supplies prompts individually and handles all Git operations. Check assumptions against this checkout, [REQUIREMENTS.md](REQUIREMENTS.md) and Taylor's corrections. **The working tree contains modified and untracked files**, including the P2/P3 modules, annual plan view, tests and evidence. A repository ZIP from the current commit would omit them. Check `git status -sb` and preserve local work.
+- Taylor uses GPT/Codex for all of P0–P5 and Claude Code to polish this same build. Both follow [AGENTS.md](../../AGENTS.md).
+- Each partner builds the complete application in a separate repository. Taylor plans to put the partner's project files on a new branch and open both builds in separate Git worktrees in one workspace. Compare them with equivalent inputs and isolated databases. Choose a base together and selectively integrate features for P6.
+- Taylor supplies prompts individually and handles all Git operations. Check assumptions against this checkout, [REQUIREMENTS.md](REQUIREMENTS.md) and Taylor's corrections. Check `git status -sb` and preserve local work.
 
-### Suggested next prompt · P4 financial CSV
+### Next checks
 
-> Add Finance CSV download for the saved `PlanRevision` selected in [views/annual_plan.py](../../views/annual_plan.py). Use its frozen lines and `summarize_plan` for P4 section 4. Compare the CSV with IT and Finance for T2 and T5, including the original after revision, unknown quotes and absent versus zero caps. Verify export leaves SQLite unchanged.
+Next is [prompt 19](../prompts/DEVELOPMENT_PROMPTS.md#19-rehearse-on-one-computer), the manual offline T7 rehearsal. Use one computer, one browser and one disposable database. Switch **Demo role** from IT to Finance, back to IT, then Finance for CSV. The [course scope](../reference/AssetLogic_Capstone_Scope.pdf) includes SQLite backup and restore alongside equipment CSV and Finance reports. Skip the archived 18B CSV proposal and network features.
 
 ### Implemented workflows and results
 
@@ -22,11 +22,12 @@ P0 works locally, P1–P3 are implemented and P4 is partial. **68 tests passed i
 | P1 | [Equipment](../../views/equipment.py) entry, edits, retirement, history and [shared dated reviews](../../views/reviews.py). T3 rejected invalid batches without writes. T6 passed leap-day, deferral and coverage boundaries. |
 | P2 | [Subscription](../../views/subscription.py) renewal, reduction and cancellation. T4 verified $3,000 annual savings from effective renewal. [Requests](../../views/purchase.py) support hold, approval, decline and explicit acquisition. T1 issued two cameras and one service. Repeating the save kept the increase at $920. |
 | P3 | IT opens on the [queue](../../views/dashboard.py). Counts, chart, search, filters, empty results and navigation passed. After another session edited SW-1, Critical fell from 3 to 2 and High rose from 0 to 1. Both reviews persisted. |
-| P4 | Finance opens the plan. Both roles see history, comparisons and unresolved Critical work. T2 showed $500 remaining and a $700 upper gap at $2,500. T5 calculations passed for low, zero and absent caps and a missing Critical quote. |
+| P4 | Both roles see history, comparisons and unresolved Critical work. Finance can [export the selected revision](../../plan_csv.py). T2 and T5 matched both screens, including the $500 balance and $700 upper gap at $2,500. |
+| P5 | [Demo history](../../sample_data/demo.py) spans six weeks, all five priorities and a prior Finance return. [Two restarts](../evidence/P5-demo-history.md) preserved an edited quote without duplicating records. |
 
 ### Architecture and SQLite relationships
 
-[app.py](../../app.py) serves both roles from one Streamlit host. The selector is demo navigation only. Keep controls in session state and reload shared facts on Refresh. [Storage](../../storage.py) uses `data/assetlogic.sqlite3`, overridable by `ASSETLOGIC_DB_PATH` or an explicit path. Upgrade in place. Seed [p0_fixture](../../sample_data/p0.py) only on fresh initialization unless `seed_demo=False`. Use bound SQL, foreign keys, short transactions, deliberate writes and reload on `StaleRevisionError`.
+[app.py](../../app.py) serves both roles from one Streamlit host. The selector is demo navigation only. Keep controls in session state and reload shared facts on Refresh. [Storage](../../storage.py) uses `data/assetlogic.sqlite3`, overridable by `ASSETLOGIC_DB_PATH` or an explicit path. Upgrade in place. `_seed_demo` runs only during fresh initialization unless `seed_demo=False`. [p0_store](../../tests/fixtures/p0.py) loads the isolated two-device fixture for tests. Use bound SQL, foreign keys, short transactions, deliberate writes and reload on `StaleRevisionError`.
 
 | Relationship | Interface and invariant |
 | --- | --- |
@@ -36,10 +37,14 @@ P0 works locally, P1–P3 are implemented and P4 is partial. **68 tests passed i
 | `acquisition_links(request_id, position)` → unique `result_id` | Both IDs reference items. `acquire_request` checks approval and revision before issuing all records and links atomically. Use `acquired_items` and `source_request_id` to navigate. |
 | `plan_revisions(plan_id, revision)` → `plan_lines(plan_id, revision, position)` | `save_plan` appends the next snapshot. `get_plan` accepts an optional revision. [PlanRevision](../../planning.py) freezes prices, reasons and priorities. Each expense ID has one source and at most one line per year within a revision. |
 
+[Backup & restore](../../README.md#backup-and-restore) uses `Storage.create_backup`, `preview_backup` and `restore_backup`. [backup.py](../../backup.py) tags snapshots via SQLite `application_id`. The local `user_version` invalidates old forms after a restore. Recheck both file hashes and preserve row IDs when replacing records.
+
 ### Rules to preserve
 
 - `Storage.queue_records` reads one snapshot. [build_queue](../../dashboard.py) sorts by IT priority then deadline, undated last. Unreviewed items remain separate. Use the earlier of the review deadline and an outstanding notice deadline. Keep billing and replacement dates independent. Queue flags reflect live prices even when a saved plan has a different quote.
 - [evaluate_lifecycle](../../lifecycle.py) keeps the [demo policy](../../README.md#lifecycle-dates), IT forecast override, warranty and support separate. Expiry never sets priority. [Equipment CSV](../../equipment_csv.py) previews add-only batches, rechecks IDs on confirmation and exports active inventory.
+- [Equipment planning](../../README.md#plan-equipment-replacements) uses `Storage.equipment_for_planning` and `plan_replacement`. Keep R1/L1 or assign `EQ:<item_id>`. Refreshing a quote or review preserves the schedule. Applying the forecast year is separate. Verify selected device revisions and latest review IDs under the save lock.
+- [Plan years](../../README.md#choose-a-year-or-start-a-plan) use `Storage.plan_years` and `create_plan`. One ID per year. IT can save drafts before submission. Finance skips draft revisions. Optional carry-forward reads the latest revision of the nearest prior year once, keeps future purchases and projects previously selected bills. Caps and edits stay local to each year.
 - [Subscription](../../subscriptions.py) applies confirmed seat counts by bill date. Use scheduled charges for `SUB:<id>`, keeping potential annual savings separate.
 - [PurchaseRequest](../../purchases.py) produces one `REQ:<id>` line per year. Count quantity × unit price once in the purchase year and one service fee per order per due period. Acquisition date replaces target date for new schedules. A linked `OrderSubscription` shares those bills. Never add its charges or issued asset prices again.
 - Fresh `PLAN-2027` starts at returned revision 1. `submit_plan` appends a UTC-dated submission and clears the cap. `return_cap` answers the latest submission once at the same revision. A cap never authorizes acquisition. `revise_expense` previews IT choices. Funding L1 counts it once in 2027 and clears the reserve and linked 2028 purchase. Keep unrelated bills in their due years. `save_revision` retains the cap. `select_revision` finds the preceding return for comparison.
@@ -47,20 +52,20 @@ P0 works locally, P1–P3 are implemented and P4 is partial. **68 tests passed i
 
 ### Remaining work and verification
 
-- P4 is limited to `PLAN-2027`. Reviewed requests and subscriptions can be included. General equipment-to-plan generation, other plan years, financial CSV and end-to-end T2/T5 export checks remain open. Named-seat subscriptions currently allow one confirmed decision per item.
-- P5 needs expanded fictional history beyond the two-device seed. Keep cameras for live entry and isolate T2. T7 still needs the complete revision, export, restart and stale-save check on two physical computers. Browser layout and human review remain pending.
+- Review carried costs if the source plan changes after draft creation. Named-seat subscriptions currently allow one confirmed decision per item.
+- Keep T1 cameras for live entry and T2 limited to R1 and L1. T7 still needs a human check of offline startup, layout, switching roles, downloaded files and restart using the same temporary database.
 - P6 comparison, integration, final-build evidence, clean install, public link verification, memos and rehearsal remain open. Follow [CAPSTONE.md](CAPSTONE.md).
 
-Verified on Python 3.14.7, Streamlit 1.68.0 and SQLite 3.50.4. The [guide](../setup.md) suggests Python 3.12. Run from the root. Tests use temporary databases.
+Verified on Python 3.14.7, Streamlit 1.68.0 and SQLite 3.50.4. The [guide](../setup.md) suggests Python 3.12. After setup, double-click **Launch AssetLogic.bat** for everyday use. For T7, run it from the PowerShell window that sets the temporary database path. Tests use temporary databases.
 
 ```powershell
 .\.venv\Scripts\python.exe -B -m unittest discover -s tests -v
-.\.venv\Scripts\python.exe -m streamlit run app.py
+& '.\Launch AssetLogic.bat'
 ```
 
 ## Candidate log
 
-Record the build, branch, author, date, agent prompt, change, actual observation, evidence location, human review and next step. Keep any existing logs. Each partner maintains their own history.
+Earlier two-computer plans and pending checks below are historical. The current [T7](REQUIREMENTS.md#p5-demonstration-history-and-tests--each-build-and-final-release) uses one computer. Preserve past results when recording the date, author, task, evidence, human review and next step.
 
 ### 2026-12-13 | Taylor's repository | main | Codex
 
@@ -118,11 +123,87 @@ Taylor requested acquisition, issued IDs and T1 replay protection. [T1 evidence]
 
 Taylor requested the combined opening queue. [Six dashboard tests](../../tests/test_dashboard.py) covered ordering, dates, empty results, clearing filters, register navigation and a two-session review edit. After refresh, Critical fell from three to two and High rose from zero to one. Both SW-1 reviews persisted. Existing plan tests now explicitly open Annual plan. All 68 tests passed. Human layout review and P4 export remain open.
 
+### 2026-12-13 | Taylor's repository | main | Codex | P4 Finance CSV
+
+Taylor requested a selected-revision export reconciled to both screens. Added `export_plan_csv(plan)` using the frozen schedule and `summarize_plan`. [T2 and T5 evidence](../evidence/T2-T5-calculations.md) confirms the original and revised files matched their screens, including separate checks for partial quotes and blank versus zero caps. Reopening revision 2 reproduced identical bytes after revision 3. Export left SQLite unchanged. All 70 tests passed. Human review and physical T7 remain pending. Next suggested task is equipment planning.
+
+### 2026-12-13 | Taylor's repository | main | Codex | P5 demo history
+
+Taylor requested weeks of fictional decisions, an isolated T2 plan and repeat startup checks. Added 11 reviews, dated equipment history, an unconfirmed license reduction, a missing switch quote and a dated $2,500 return. [P5 checks](../evidence/P5-demo-history.md) preserved the $935.25 edit across two new processes with identical database hashes. T1 still adds $920 once. All 73 tests passed. Existing databases keep their records. Human review and T7 remain open. Next suggested task is P4 equipment planning.
+
+### 2026-12-13 | Taylor's repository | main | Codex | P4 equipment planning
+
+Taylor requested register integration. Added opt-in replacements, quote and assessment updates, forecast year changes and retired replacement removal. [Seven checks](../../tests/test_equipment_plan.py) verified SW-001 changed the known required amount from $2,000 incomplete to $2,935.25 once. The pending export stayed identical. L1 retained its links, zero stayed priced, and stale edits failed. A 2028 laptop forecast left a $120 bill in 2027. All 80 tests passed. Physical T7 and human review remain pending. Next suggested task is plan year selection.
+
+### 2026-12-13 | Taylor's repository | main | Codex | P4 annual plan years
+
+Taylor requested navigation across past, current and future plans. Added year selection, IT drafts and optional carry-forward. [Seven year tests](../../tests/test_plan_years.py) covered duplicate creation, stale drafts, role visibility, isolated caps and exports. The 2028 example totaled $4,320 including the laptop, renewal and service once each. In 2029 only $3,120 in bills remained. Corrected the request editor to retain a purchase deferred past its original target year. All 87 tests passed. Human review and physical T7 remain pending.
+
+### 2026-12-13 | Taylor's repository | Codex | One-computer rehearsal
+
+Taylor corrected the classroom setup. Updated active guidance and separated the [working prompts](../prompts/DEVELOPMENT_PROMPTS.md) from the original files. No application changes. The localhost launch returned HTTP 200. One simulated Streamlit session submitted PLAN-2027 revision 2, returned $2,500, deferred L1 to 2028 and exported revisions 2 and 3. The original CSV stayed identical. The revised CSV reopened unchanged in a new AppTest session. Two stale-save tests passed. Manual offline T7 remains open.
+
+### 2026-12-13 | Taylor's repository | Codex | Comparison plan
+
+Taylor chose local Git worktrees for comparison. Updated the [comparison prompts](../prompts/DEVELOPMENT_PROMPTS.md#21-compare-both-worktrees) and handoff. Worktree setup and source verification are future steps. Full-dataset transfer remains optional.
+
+### 2026-12-13 | Taylor's repository | Codex | Course scope
+
+Taylor requested a course-only scope. Published the four-page reference PDF and archived the previous version. The earlier 18B proposal remains in the archived prompt draft. Verified all four archived sources against the originals. No application changes.
+
+### 2026-12-13 | Taylor's repository | Codex | SQLite backup and restore
+
+Taylor approved one-file transfer through native SQLite backup. Added the IT screen, validation, explicit replacement and automatic recovery files. [Six tests](../../tests/test_backup.py) covered both installations, all eight tables, repeated restores, recovery, failures and stale tabs. An independent process restored a WAL-backed source, saved an edit and another process reopened the edit and Finance reason. The source was unchanged. Full suite passed. Manual browser testing remains open.
+
+### 2026-12-13 | Taylor's repository | Codex | Documentation cleanup
+
+Consolidated the context index into [AGENTS.md](../../AGENTS.md) and renamed the [development prompt list](../prompts/DEVELOPMENT_PROMPTS.md). The root README remains the starting point for users.
+
+### 2026-12-14 | Taylor's build | Prompt 18 verification
+
+**Automated.** Tested `main` at `cd5ba87` plus local changes (38 source, test and input files, SHA-256 prefix `c009dd5f9d27`). Python 3.14.7, Streamlit 1.68.0, SQLite 3.50.4. The full suite passed **93/93 in 25.684s**. Each scenario used disposable storage. T1 and T2 ran in separate databases. AppTest exercised Streamlit controls. Headless Edge 159 exercised the running app on localhost.
+
+| Case and inputs | Expected | Observed | Evidence |
+| --- | --- | --- | --- |
+| T1 · Two $400 cameras and one $120 annual service from July 1, 2027 | Add $920 once. Only acquisition creates assets. | $2,000 → $2,920. Cap and approval left inventory unchanged. Acquisition issued two cameras and one service. Repeat save rejected. One $120 bill each July in 2027 and 2028. | [Cap](../../tests/test_purchases.py#L133) and [acquisition](../../tests/test_purchases.py#L167) |
+| T2 · 2027 router $2,000 and L1 $1,200 reserved for a 2028 laptop | At $2,500 leave $500 and a $700 upper gap. At $3,200 allow explicit funding. | Range $2,000–$3,200, balance $500, upper gap $700. Funding at $3,200 left $0 and one 2027 laptop with no reserve or 2028 duplicate. Original CSV unchanged. | [Revision and CSV](../../tests/test_app.py#L112) |
+| T3 · Valid row plus 2025-02-29, then existing RTR-001 | Reject each entire batch and identify the field. | Row 3 flagged `purchase_date` then `item_id`. Edge blocked import. Database bytes stayed identical through restart (`0d58bfd0d677`). Corrected batch added two devices. Export kept blank and `0.00` distinct. | [CSV UI](../../tests/test_equipment_csv.py#L52) |
+| T4 · 50 annual seats at $120, 18 active over 90 days, reduce to 25 | Save $3,000 annually from July 1, 2027 only. | $6,000 through June 30, $3,000 July 1 and after reopening. One 25-seat bill. Rejected 51 active. Monthly $10 case billed $4,500 for 2027. | [Renewal UI](../../tests/test_subscriptions.py#L129) |
+| T5 · T2 with $1,800, zero and blank caps, then missing Critical quote | Required gaps $200 and $2,000. Blank stays pending. Count missing prices once. | Required gaps were $200 and $2,000. Blank left comparisons unset. Two partially priced lines for one source counted once and retained $120.34 known. See switch check below. | [Limits](../../tests/test_planning.py#L79) · [CSV](../../tests/test_app.py#L141) |
+| T6 · As of 2027-02-28, leap-day purchase in 2024, defer to 2028-06-01 | Independent flags, original policy date and unchanged priority. | All 25 warranty/support combinations passed. Yesterday expired, today and day 60 due soon, day 61 current, blank unknown. UI retained Medium, age 3, policy 2027-02-28 and deferred forecast after reopening. | [Boundaries](../../tests/test_lifecycle.py#L17) · [Register](../../tests/test_equipment.py#L43) |
+| Equipment → plan · Review SW-001 as Critical and include as Required, then enter $935.25 | Show one missing quote, update once and preserve prior revision. | AppTest entered the review and price in Equipment. Finance r2 showed $2,000 incomplete. After Update, r3 showed $2,935.25 required, −$435.25 balance and one switch line. Re-exported r2 bytes matched. | [Related regression](../../tests/test_equipment_plan.py#L51) · extra UI trace |
+| Year switch · 2027 r2/r3 at $2,500 and 2028 r3/r4 at $1,500 | Preserve both histories, caps and selected CSVs. | Edge switched 2027 → 2028 → 2027 → 2028. All eight downloads matched saved revisions. Planned amounts stayed $2,000 and $1,200 respectively. Database rows unchanged. | [Year tests](../../tests/test_plan_years.py#L54) · download hashes below |
+| SQLite · Transfer over a destination with a local-only item, edit, restart and restore the recovery copy | Replace, preserve source, persist edit and undo exactly. | Edge downloaded one file. Restore changed 6 items to 5. A $935.25 destination edit through Storage and Finance reason survived a server restart. Uploading the recovery file restored 6 items and all eight tables including row IDs after a second restart. Source unchanged. | [Transfer tests](../../tests/test_backup.py#L42) · independent process check |
+
+**Edge evidence.** Seeded the year comparison through Storage. SHA-256 prefixes in returned/revised order matched on both visits. 2027 r2 `8948c8868541`, r3 `9b64138559ae`. 2028 r3 `8866f1386152`, r4 `5945ee5e72ae`.
+
+**Defects and pending checks.** No confirmed application defect. One automated undo attempt returned to the queue before preview. Waiting for navigation and checking the confirmation box with a pointer produced a successful repeat. No manual checks were performed during this pass. Prompt 19 still needs an offline rehearsal on the presentation computer. Repeat verification on the final integrated build.
+
+### 2026-12-14 | Taylor's build | T7 rehearsal
+
+- **Automated preflight.** Dependency check passed. On a separate disposable database, Streamlit AppTest opened IT with one item per priority, 5 items and 11 reviews. PLAN-2027 r1 Returned showed R1 required, L1 reserved with one 2028 purchase, $2,000 planned and $3,200 upper.
+- **Automated stale saves.** Four [submission tests](../../tests/test_app.py) passed in 3.897s covering a stale Finance return, an older form targeting a newer submission, a stale submit click and a stale IT revision.
+- **Offline browser observations.** Pending Taylor’s report. No manual outcomes recorded.
+- **Failures and gaps.** No preflight failures. Manual role switching, both CSV comparisons, restart and duplicate checks remain open.
+
+### 2026-12-14 | Taylor's build | Python documentation
+
+Added docstrings and inline comments across the app, demo fixtures and tests. They explain revision history, linked costs, stale forms, CSV validation and recovery. Updated 12 evidence links to the same test methods.
+
+**Automated checks.** All 36 Python files matched the pre-edit syntax trees and tokens after excluding comments and docstrings. All 93 tests passed in 28.270s on disposable data. Local data and evidence files were unchanged. Manual T7 remains pending.
+
+### 2026-12-14 | Taylor's build | Windows launcher
+
+Added [Launch AssetLogic.bat](../../Launch%20AssetLogic.bat) and updated the README and [setup guide](../setup.md). The launcher checks the local environment and lets Streamlit open the browser on localhost. No application or dependency changes.
+
+- **Automated.** Verified missing app, environment and Streamlit messages. The launcher started from another folder and from PowerShell. Captured the browser URL and read the IT queue over a local Streamlit connection. A saved router edit, 5 items, 11 reviews and 1 plan revision survived restart with both the default path in a disposable copy and an explicit temporary path. All 93 tests passed in 28.760s. Local data and evidence stayed unchanged.
+- **Pending.** File Explorer double-click, visible browser opening and the manual offline T7 rehearsal.
+
 ## Integration decisions
 
-Record the two starting commit IDs or snapshot names, the chosen base and why. Copy relevant attribution from the other build into this log. Keep prototype results separate from release results.
+At comparison time, record each worktree's folder, branch, commit and local changes. Include the partner's original repository revision if known. Record the chosen base, reasons and integration target here when selected. On resume, verify these against `git worktree list` and each folder's status. Keep candidate evidence separate from release results.
 
-| Feature | Evidence from GPT | Evidence from Claude | Decision and reason | Integration check |
+| Feature | Taylor's snapshot | Partner's snapshot | Decision and reason | Integration check |
 |---|---|---|---|---|
 | Example categories | Test or file reference | Test or file reference | Keep / adapt / repair / defer | Evidence for final build |
 
@@ -130,17 +211,23 @@ For each feature transfer, record the source snapshot, relevant behavior, affect
 
 ## Verification log
 
+The December 13 suite passed 93 tests in 25.291s, including six backup checks. See the [December 14 verification](#2026-12-14--taylors-build--prompt-18-verification) for the automated browser results and the [Windows launcher check](#2026-12-14--taylors-build--windows-launcher) for the latest suite run.
+
 | Check | Actual outcome | Evidence or issue | Fix and retest |
 |---|---|---|---|
-| P0 local round trip | Passed with automated sessions and a local server restart | [P0 evidence](../evidence/P0-round-trip.md) | Physical two-computer check pending |
+| P0 local round trip | Passed with automated sessions and a local server restart | [P0 evidence](../evidence/P0-round-trip.md) | Manual rehearsal tracked under T7 |
 | P3 opening queue | Passed using all three persisted record types | [P3 evidence](../evidence/P3-priority-queue.md) | Human layout review pending |
 | T1 camera request | Passed through acquisition, separate-process reopening, repeat saves and service billing | [T1 results](../evidence/T1-purchases.md) | Human review pending |
-| T2 budget revision | Calculation and interactive revision passed in simulated IT and Finance sessions | [T2 results](../evidence/T2-T5-calculations.md) | Export pending |
+| T2 budget revision | Both saved exports matched simulated IT and Finance screens | [T2 results](../evidence/T2-T5-calculations.md) | Original reproduced after revision |
 | T3 invalid import | Passed on Taylor's build. Both invalid batches left the database unchanged. | [T3 errors, hashes and export](../evidence/T3-equipment-csv.md) | Corrected template imported and round-tripped successfully. |
 | T4 seat savings | Annual and monthly schedules, effective renewal, reruns and invalid counts passed | [T4 results](../evidence/T4-subscriptions.md) | Human review pending |
-| T5 cap and quote | Calculation passed for low, zero and absent caps and the missing quote | [T5 results](../evidence/T2-T5-calculations.md) | Full UI and export comparison pending |
+| T5 cap and quote | Both screens and CSV agreed on low, zero and absent caps and pending quotes | [T5 results](../evidence/T2-T5-calculations.md) | Known recurring amount preserved |
 | T6 date boundaries | Passed in automated tests on Taylor's build | [Fixed date and deferral](../evidence/T6-lifecycle.md) | No failure observed |
-| T7 two devices and restart | Pending | | |
+| P5 demo startup | Saved quote survived two process restarts | [P5 results](../evidence/P5-demo-history.md) | No duplicates or foreign key violations |
+| P4 equipment planning | Register, revisions and history passed with temporary databases and Streamlit AppTest | [Equipment plan checks](../../tests/test_equipment_plan.py) | Acquisition-year purchases stayed on their original order |
+| P4 annual plans | 2028 cap and export remained separate from 2027 in simulated sessions | [Plan year tests](../../tests/test_plan_years.py) | Deferred kiosk retained its $450 cost when the draft editor opened |
+| SQLite transfer | Automated restore, independent edit, restart and undo passed | [Backup tests](../../tests/test_backup.py) | Manual browser download and restore pending |
+| T7 local handoff | Simulated role switch, revision, CSV comparison and stale saves passed | [Local checks](../evidence/P0-round-trip.md#one-computer-rehearsal) | Manual offline workflow and restart pending |
 | P6 public link and fresh install | Pending | | |
 
 Use a fresh copy of the verification table for the integrated release. Preserve earlier results under their candidate names.

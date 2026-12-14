@@ -1,3 +1,5 @@
+"""Exercise dated IT assessments across equipment, subscriptions and requests."""
+
 import os
 import sqlite3
 import unittest
@@ -18,6 +20,8 @@ APP = Path(__file__).resolve().parents[1] / "app.py"
 
 
 class ReviewTests(unittest.TestCase):
+    """Verify which review appears as latest and how prior decisions are preserved."""
+
     def setUp(self):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -34,6 +38,8 @@ class ReviewTests(unittest.TestCase):
         return app
 
     def submit(self, app, review):
+        """Use shared field labels so every register follows the same review steps."""
+
         def field(widgets, label):
             return next(widget for widget in widgets if widget.label == label)
 
@@ -92,6 +98,7 @@ class ReviewTests(unittest.TestCase):
 
     def test_same_day_follows_save_order_and_backdating_keeps_latest(self):
         self.store.add_item(Item("S", "Licenses", record_type="subscription"))
+        # Reverse alphabetical IDs expose any accidental sorting by ID on a tie.
         first = Review("Z", "S", "2026-12-13", "Jo", "Low", "Stable", "Sam", "Check", "2027-01-01")
         second = replace(first, review_id="A", priority="High", reason="New deadline")
         earlier = replace(first, review_id="B", reviewed_on="2026-12-11")

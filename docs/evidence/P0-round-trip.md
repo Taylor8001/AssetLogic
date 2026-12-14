@@ -31,6 +31,17 @@ Stopped 16044
 LOCAL ROUND TRIP, STALE SAVE, SERVER RESTART PASSED
 ```
 
-## Physical check
+## One-computer rehearsal
 
-Pending. Use the [two-computer setup](../setup.md#demonstrate-it-and-finance-on-two-computers) on the presentation network. Record both displayed IDs, revisions, cap and reason after refresh and after restarting the host. Capture the rejected stale return from an extra Finance tab. The full T7 revision and export workflow remains open.
+On December 13, the [documented launch](../setup.md#launch-assetlogic-on-one-computer) with a temporary database and test port responded `200 ok` at `127.0.0.1` on `/_stcore/health`.
+
+A separate Streamlit AppTest used a fresh temporary database and one session for IT → Finance → IT → Finance. Switching back to IT opened **Priority queue**. Reopening **Annual plan** and refreshing showed Finance's $2,500 return on PLAN-2027 revision 2. IT chose **Defer** for L1 and saved revision 3. Screen figures and CSV download data agreed.
+
+| 2027 revision | Planned | With contingencies | Balance | Upper gap | L1 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 2 returned | $2,000 | $3,200 | $500 | $700 | 2027 reserve and one 2028 purchase |
+| 3 revised | $2,000 | $2,000 | $500 | $0 | One 2028 purchase |
+
+Revision 2 exported identical bytes before and after the edit. A fresh AppTest session reproduced revision 3's export. [Two tests](../../tests/test_app.py) passed in 3.204s, `test_finance_round_trip_and_stale_return` and `test_t2_it_revises_finance_reads_both_and_stale_save_fails`.
+
+**Pending** — [manual offline T7](../prompts/DEVELOPMENT_PROMPTS.md#19-rehearse-on-one-computer), including real browser downloads and a full restart with these revisions. The earlier server restart above covered P0.

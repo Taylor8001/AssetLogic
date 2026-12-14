@@ -37,6 +37,7 @@ DATES = {"purchase_date", "warranty_end", "support_end", "planned_replacement_da
 
 
 def display_value(item, field):
+    """Format a register field, keeping unknown prices blank and zero visible."""
     value = getattr(item, field)
     if value is None:
         return ""
@@ -44,6 +45,11 @@ def display_value(item, field):
 
 
 def save_device(store: Storage, displayed: Item | None, prefix: str):
+    """Validate the form and open the saved device in active inventory.
+
+    A missing displayed item means a new device. For edits, preserve the ID
+    and revision from the displayed record so storage can detect a stale form.
+    """
     values = {}
     try:
         for field, label in FIELDS.items():
@@ -72,6 +78,7 @@ def save_device(store: Storage, displayed: Item | None, prefix: str):
 
 
 def retire_device(store, displayed):
+    """Retire the displayed revision and select its read-only history."""
     try:
         store.retire_item(displayed.item_id, displayed.revision)
     except ValueError as error:
@@ -83,6 +90,8 @@ def retire_device(store, displayed):
 
 
 def device_form(store, item=None):
+    """Render the add or edit form, or read-only fields for a retired device."""
+    # A new revision gets fresh widgets populated from the saved record.
     prefix = f"device_{item.item_id}_{item.revision}_" if item else "new_device_"
     retired = item is not None and item.lifecycle_status == "Retired"
     panel = st.container(border=True) if retired else st.form(prefix + "form", enter_to_submit=False)
@@ -108,6 +117,7 @@ def device_form(store, item=None):
 
 
 def show_lifecycle(item, reviews):
+    """Preview coverage on the chosen date alongside the latest IT priority."""
     with st.container(border=True):
         title, evaluation = st.columns([3, 1], vertical_alignment="center")
         title.markdown("**Lifecycle · Saved record**")
@@ -137,6 +147,7 @@ def show_lifecycle(item, reviews):
 
 
 def show_history(store, item):
+    """Compare consecutive device snapshots and list changed fields newest first."""
     st.subheader("Device history")
     changes = store.item_history(item.item_id)
     rows = []
@@ -153,19 +164,25 @@ def show_history(store, item):
 
 
 def _confirm_csv(store, content):
+    """Recheck the exact previewed bytes and import the whole batch together."""
     try:
         batch = store.equipment_csv(content, confirm=True)
+    except ValueError as error:
+        st.error(str(error))
+        return
     except sqlite3.Error:
         st.error("The database could not save the batch. No devices were added. Refresh and retry.")
         return
     if batch.errors:
         st.error("The batch no longer passes validation. No devices were added. Review the errors below.")
         return
+    # Rotate the uploader key only on success so reruns drop the imported file.
     st.session_state.csv_upload_number += 1
     st.success(f"Added {len(batch.items)} devices to active inventory.")
 
 
 def csv_exchange(store: Storage):
+    """Export active inventory and preview new devices before a separate import."""
     template = Path(__file__).resolve().parents[1] / "sample_data" / "equipment_template.csv"
     sample, export = st.columns(2)
     sample.download_button("Download example template", template.read_bytes(),
@@ -189,12 +206,14 @@ def csv_exchange(store: Storage):
         st.markdown("**Preview**")
         st.dataframe(batch.rows, hide_index=True)
     if not batch.errors:
+        # Tie the button to the file contents, even for uploads with the same name.
         st.caption(f"All {len(batch.items)} rows passed validation. Nothing has been saved yet.")
         st.button("Import all devices", type="primary", key="import_" + sha256(content).hexdigest(),
                   on_click=_confirm_csv, args=(store, content))
 
 
 def equipment_register(store: Storage):
+    """Route inventory tasks and show lifecycle, reviews and history for one device."""
     st.header("Equipment register")
     inventory = st.radio("Inventory", ["Active", "Retired", "Add device", "CSV import & export"],
                          key="inventory", horizontal=True)

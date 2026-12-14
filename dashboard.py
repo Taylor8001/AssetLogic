@@ -14,6 +14,8 @@ LEVELS = (*PRIORITIES, UNREVIEWED)
 
 @dataclass(frozen=True)
 class QueueEntry:
+    """Combine a register item with the next deadline and current review flags."""
+
     item: Item
     review: Review | None
     due: str | None
@@ -23,14 +25,22 @@ class QueueEntry:
 
     @property
     def priority(self):
+        """Keep unreviewed items separate from the five IT-assigned levels."""
         return self.review.priority if self.review else UNREVIEWED
 
     @property
     def department(self):
+        """Group blank departments under the shared Unassigned filter."""
         return self.item.department or "Unassigned"
 
 
 def build_queue(records, as_of: date) -> tuple[QueueEntry, ...]:
+    """Build the actionable queue from Storage.queue_records() for a given day.
+
+    Each record contains an item, its latest review and any related terms.
+    Current register prices drive quote flags. Within each priority, dated
+    work comes first, with the earliest deadline at the top.
+    """
     today = as_of.isoformat()
     entries = []
     for item, review, terms in records:
@@ -43,6 +53,7 @@ def build_queue(records, as_of: date) -> tuple[QueueEntry, ...]:
         if isinstance(terms, Subscription):
             if terms.confirmed and terms.action == "Cancel" and terms.effective_date <= today:
                 continue
+            # The last day to give notice wins a tie with the IT deadline.
             if not terms.confirmed and (not due or terms.notice_deadline <= due):
                 due = terms.notice_deadline
                 notice = True
@@ -64,6 +75,11 @@ def build_queue(records, as_of: date) -> tuple[QueueEntry, ...]:
 
 
 def filter_queue(entries, *, search="", record_type=None, department=None, status=None, priority=None):
+    """Return matching entries in queue order.
+
+    Search the ID and name for a case-insensitive substring. All selected
+    filters must match the corresponding record values exactly.
+    """
     query = search.strip().casefold()
     return tuple(
         row for row in entries

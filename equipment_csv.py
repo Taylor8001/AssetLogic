@@ -21,20 +21,30 @@ PRICE_FIELDS = {"purchase_price_usd": "purchase_price_cents",
 
 @dataclass
 class EquipmentBatch:
+    """Collect the upload preview, validation errors and converted device records.
+
+    Rows with the right column count remain visible even when a field fails.
+    The items list can contain valid devices from a rejected batch. Storage
+    inserts them only when the entire batch passes, including the ID check.
+    """
+
     rows: list[dict] = field(default_factory=list)
     errors: list[dict] = field(default_factory=list)
     items: list[Item] = field(default_factory=list)
 
     def error(self, row: int, column: str, message: str):
+        """Append a problem using the file's line number and template field name."""
         self.errors.append({"Row": row, "Field": column, "Problem": message})
 
     def check_existing(self, existing_ids: set[str]):
+        """Flag collisions with IDs reserved across all registers and retired devices."""
         for row in self.rows:
             if row["item_id"] in existing_ids:
                 self.error(row["Row"], "item_id", f"{row['item_id']} already exists. Edit the existing record.")
 
 
 def _validate_row(batch, row_number, row, seen):
+    """Collect field errors and build an Item only if this row adds no errors."""
     before = len(batch.errors)
     for key in ("item_id", "name", "lifecycle_status"):
         if not row[key]:
@@ -60,6 +70,7 @@ def _validate_row(batch, row_number, row, seen):
         raw = values.pop(key)
         try:
             cents = parse_dollars(raw) if raw else None
+            # SQLite stores prices as signed 64-bit integers.
             if cents is not None and cents >= 2**63:
                 raise ValueError
             values[target] = cents
@@ -70,7 +81,12 @@ def _validate_row(batch, row_number, row, seen):
 
 
 def parse_equipment_csv(content: bytes) -> EquipmentBatch:
-    """Collect all row errors before the storage layer checks reserved IDs."""
+    """Parse UTF-8 equipment CSV bytes without reading or changing the database.
+
+    The header must contain each template field once, in any order. Report
+    decoding, structure and value problems in the batch. Storage separately
+    checks IDs against saved records before accepting the batch.
+    """
     batch = EquipmentBatch()
     try:
         text = content.decode("utf-8-sig")
@@ -86,6 +102,7 @@ def parse_equipment_csv(content: bytes) -> EquipmentBatch:
             return batch
         seen = {}
         while True:
+            # A quoted field may span lines. Report the record's starting line.
             row_number = reader.line_num + 1
             cells = next(reader, None)
             if cells is None:
@@ -106,7 +123,7 @@ def parse_equipment_csv(content: bytes) -> EquipmentBatch:
 
 
 def export_equipment_csv(items: Iterable[Item]) -> bytes:
-    """Export active equipment with exact two-place USD amounts and empty nulls."""
+    """Return active equipment as UTF-8 CSV with blank unknown prices and 0.00 for zero."""
     output = StringIO(newline="")
     writer = csv.DictWriter(output, fieldnames=HEADERS)
     writer.writeheader()

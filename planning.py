@@ -11,6 +11,8 @@ PRIORITIES = ("Critical", "Severe", "High", "Medium", "Low")
 
 
 def validate_date(value: str, label: str) -> None:
+    """Raise ValueError unless the field holds a real date in YYYY-MM-DD form."""
+    # Dates are also compared as text, so require one sortable representation.
     try:
         if date.fromisoformat(value).isoformat() != value:
             raise ValueError
@@ -20,6 +22,12 @@ def validate_date(value: str, label: str) -> None:
 
 @dataclass(frozen=True)
 class Item:
+    """Represent one version of a device, subscription or purchase request.
+
+    IDs are unique across all three registers. Storage checks the revision
+    on edits and keeps prior versions so historical decisions remain readable.
+    """
+
     item_id: str
     name: str
     category: str = ""
@@ -58,6 +66,8 @@ class Item:
 
 @dataclass(frozen=True)
 class ItemChange:
+    """Pair a dated register action with the item as it stood after the action."""
+
     changed_at: str
     action: str
     item: Item
@@ -65,6 +75,12 @@ class ItemChange:
 
 @dataclass(frozen=True)
 class Review:
+    """Record IT's assessment of an item on a particular date.
+
+    The deadline is for the next decision. Replacement and billing dates
+    belong to the device or contract and can fall in a different year.
+    """
+
     review_id: str
     item_id: str
     reviewed_on: str  # ISO date
@@ -88,7 +104,12 @@ class Review:
 
 @dataclass(frozen=True)
 class Expense:
-    """One annual line. The same expense_id can appear in different years."""
+    """Capture one year's charges and IT rationale for a scheduled expense.
+
+    source_id identifies the register item. A shared expense_id links a
+    contingency to its future purchase across years. Either cost component
+    can be unknown (None) while the other contributes to the known total.
+    """
 
     source_id: str
     expense_id: str
@@ -101,7 +122,9 @@ class Expense:
 
     @property
     def has_purchase(self) -> bool:
-        """A scheduled subscription stays billing-only even after cancellation."""
+        """Return whether the line includes a purchase that IT can reschedule."""
+        # A cancelled subscription and a free device can both have two zeros.
+        # The SUB prefix keeps the former tied to its billing schedule.
         if self.expense_id == f"SUB:{self.source_id}" and self.one_time_cents == 0:
             return False
         return self.one_time_cents != 0 or self.recurring_cents == 0
@@ -109,6 +132,12 @@ class Expense:
 
 @dataclass(frozen=True)
 class PlanRevision:
+    """Snapshot a plan year, its multi-year schedule and any Finance response.
+
+    Construction raises ValueError if a single expense ID refers to multiple
+    source items or appears twice in one year within this revision.
+    """
+
     plan_id: str
     year: int
     revision: int
@@ -136,9 +165,17 @@ def revise_expense(
     action: Literal["required", "planned", "defer", "reserve"],
     future_year: int | None = None,
 ) -> PlanRevision:
-    """Preview a decision about one expense. Recurring charges stay in their due years."""
-    if plan.state not in ("returned", "revised") or plan.cap_cents is None:
-        raise ValueError("Wait for Finance to return a cap before revising the plan.")
+    """Return an unsaved preview with the same plan ID and revision number.
+
+    Required and planned bring a purchase into the plan year. Defer and
+    reserve schedule it in future_year, with reserve also keeping a current
+    contingency. Recurring charges stay in their original billing years.
+
+    Raise ValueError for a locked plan, an invalid action or year, or a
+    schedule that cannot represent the requested change under one ID.
+    """
+    if plan.state != "draft" and (plan.state not in ("returned", "revised") or plan.cap_cents is None):
+        raise ValueError("Only a draft or a plan returned by Finance can be edited.")
     if action not in ("required", "planned", "defer", "reserve"):
         raise ValueError("Choose a valid planning action.")
     moving_out = action in ("defer", "reserve")
@@ -192,7 +229,12 @@ def revise_expense(
 
 @dataclass(frozen=True)
 class PlanSummary:
-    """Known cents for one year. Gaps describe alternative scenarios and never add up."""
+    """Report one year's known costs and distinct items awaiting quotes.
+
+    Balance is signed. Each gap is the shortfall for one alternative
+    scenario, so adding gaps would double count costs. Comparisons are
+    None until Finance supplies a cap.
+    """
 
     required_cents: int
     critical_required_cents: int
@@ -219,6 +261,7 @@ class PlanSummary:
 
     @property
     def incomplete(self) -> bool:
+        """Return whether any source in the selected year still needs a quote."""
         return self.unpriced_count > 0
 
     @property
@@ -248,7 +291,11 @@ def summarize_plan(
     """Summarize scheduled charges without funding, moving or modifying any line.
 
     None means a pending quote for a charge and awaiting review for the cap.
-    An explicit zero is a known amount in either case.
+    An explicit zero is a known amount in either case. Required costs form
+    part of the planned total, and contingencies increase only the upper total.
+
+    Raise ValueError for an invalid cap or for an invalid amount, unknown
+    bucket or repeated expense ID in the selected year.
     """
     if cap_cents is not None and (type(cap_cents) is not int or cap_cents < 0):
         raise ValueError("A cap must be a nonnegative integer in cents or None.")
@@ -275,6 +322,7 @@ def summarize_plan(
                 raise ValueError("Charges must be nonnegative integer cents or None.")
             known += amount
         totals[line.bucket] += known
+        # Several expense IDs may rely on the same item's missing quote.
         if None in amounts:
             unpriced[line.bucket].add(line.source_id)
         if line.bucket == "required" and line.priority == "Critical":
@@ -307,7 +355,11 @@ def summarize_plan(
 
 
 def unresolved_critical(plan: PlanRevision, summary: PlanSummary) -> tuple[str, ...]:
-    """Flag exposure without guessing which specific item gets a limited budget."""
+    """Describe Critical work at risk using the summary for this revision.
+
+    A shortfall flags every affected line for review. Only IT can choose
+    which individual purchases to fund under the cap.
+    """
     issues = []
     for line in plan.lines:
         if line.priority != "Critical" or line.year < plan.year:

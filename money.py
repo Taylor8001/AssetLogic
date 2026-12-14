@@ -4,6 +4,7 @@ import re
 
 
 def dollars(cents: int | None) -> str:
+    """Format signed USD cents for display, labeling a missing quote explicitly."""
     if cents is None:
         return "Quote pending"
     whole, fraction = divmod(abs(cents), 100)
@@ -11,6 +12,11 @@ def dollars(cents: int | None) -> str:
 
 
 def parse_dollars(amount: str) -> int:
+    """Convert a nonnegative USD amount to integer cents without rounding.
+
+    Accept an optional dollar sign and grouped thousands. Raise ValueError
+    for blanks, invalid grouping or more than two decimal places.
+    """
     amount = amount.strip()
     if not re.fullmatch(r"\$?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]{1,2})?", amount):
         raise ValueError("Use a nonnegative dollar amount with at most two decimal places.")

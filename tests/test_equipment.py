@@ -1,3 +1,5 @@
+"""Exercise the P1 equipment register, lifecycle display and schema upgrades."""
+
 import os
 import sqlite3
 import unittest
@@ -13,12 +15,15 @@ from streamlit.testing.v1 import AppTest
 from planning import Item, Review
 from sample_data.p0 import p0_fixture
 from storage import StaleRevisionError, Storage
+from tests.fixtures.p0 import p0_store
 
 
 APP = Path(__file__).resolve().parents[1] / "app.py"
 
 
 class EquipmentTests(unittest.TestCase):
+    """Follow saved device records and their history through edits and retirement."""
+
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -26,9 +31,10 @@ class EquipmentTests(unittest.TestCase):
         env = patch.dict(os.environ, {"ASSETLOGIC_DB_PATH": str(self.path)})
         env.start()
         self.addCleanup(env.stop)
-        self.store = Storage(self.path)
+        self.store = p0_store(self.path)
 
     def open_register(self):
+        """Reopen the register with fresh widget state and the same test database."""
         app = AppTest.from_file(str(APP), default_timeout=60).run()
         app.radio(key="it_view").set_value("Equipment").run()
         self.assertFalse(app.exception)

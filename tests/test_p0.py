@@ -1,3 +1,5 @@
+"""Verify the two-device P0 data contract without opening a database."""
+
 import unittest
 from dataclasses import replace
 
@@ -6,6 +8,8 @@ from sample_data.p0 import p0_fixture
 
 
 class P0Tests(unittest.TestCase):
+    """Check how L1 links the 2027 contingency and the 2028 laptop purchase."""
+
     def setUp(self):
         self.items, self.reviews, self.plan = p0_fixture()
 

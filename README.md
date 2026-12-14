@@ -1,37 +1,95 @@
 # AssetLogic
 
-AssetLogic is a Streamlit app for IT asset lifecycle management. IT reviews equipment, subscriptions and purchase requests in one priority queue. Finance returns a spending cap so IT can revise the annual plan. Both roles use one host database.
+AssetLogic is a Streamlit app for IT asset lifecycle management. IT reviews equipment, subscriptions and purchase requests in one priority queue. Finance returns a spending cap so IT can revise the annual plan. Both views use one local SQLite database.
 
 ## Start here
 
-Follow the [Windows setup guide](docs/setup.md) to create and verify your virtual environment in VS Code or PowerShell.
+**First use on Windows** — Follow the [setup guide](docs/setup.md) to install the dependencies once in the project's `.venv`. You can use PowerShell for the entire setup.
 
-Run `.\.venv\Scripts\python.exe -m streamlit run app.py` from the repository root. Open the same URL in two sessions. The demo role selector provides navigation only.
+**Everyday use** — Double-click **Launch AssetLogic.bat** in the extracted project folder. The app opens in your default browser. Keep the launcher window open while you work. Press **Ctrl+C** in that window to stop the app. Your data stays in `data/assetlogic.sqlite3` by default.
+
+Switch **Demo role** between **IT** and **Finance** in the same browser. The selector provides navigation only.
+
+For a separate practice database, follow [Rehearse on one computer](docs/setup.md#rehearse-on-one-computer). For development, [choose one prompt](docs/prompts/DEVELOPMENT_PROMPTS.md) or [jump to prompt 19](docs/prompts/DEVELOPMENT_PROMPTS.md#19-rehearse-on-one-computer).
+
+### Backup and restore
+
+1. Open **IT → Backup & restore**, choose **Refresh** and **Download backup**. Keep the dated `.sqlite3` file somewhere private and separate from the computer you are backing up. It contains all saved IT and Finance records, including previous decisions and costs, without encryption. Unsaved forms are excluded.
+2. To transfer, install the same AssetLogic version on the destination and start it normally. In **IT → Backup & restore**, upload that one trusted file. Review the item, review and plan revision counts and check the destination path.
+3. **Restore replaces every local record**, including demo records and later edits. Check the confirmation box and choose **Restore backup**. If anything changed after the preview, review the new preview before retrying.
+4. Verify the restored records. To undo, upload the recovery file shown after success using the same steps. Recovery files stay in the `backups` folder beside the destination database (normally `data/backups/`). Keep those files private too.
+
+The two installations can now work independently. There is no automatic synchronization or merging. Use files created by this backup tool. The equipment and Finance CSVs serve separate reporting and inventory workflows.
+
+### Fictional demo history
+
+A fresh database opens with 11 IT reviews from November 2 through December 12, 2026 at North Bend Printing. Each priority has one active example.
+
+| Priority | Record | What to inspect |
+| --- | --- | --- |
+| Critical | RTR-001 | Support ended after IT checked extension options. The router needs $2,000. |
+| Severe | SW-001 | The press room switch lost three ports. Its replacement quote is still missing. |
+| High | LIC-210 | 18 of 50 seats were active in 90 days. Reducing to 25 would save $3,000 annually. The proposal awaits confirmation. |
+| Medium | LAP-001 | Device history shows IT moved replacement from February 28, 2027 to June 1, 2028. |
+| Low | TAB-008 | Dispatch scans passed. The next routine check is in March. |
+
+For T2, open **Annual plan**. The December 12 Finance return covers only the router and laptop. Leave additional equipment and the license unchecked when revising. Revision 1 stays available if you later add costs. Enter the T1 cameras live under **Purchase requests**.
+
+Existing databases keep their data. Reuse the same database path when restarting.
 
 ### IT priority queue
 
-IT opens on **Priority queue**. Select **Critical** to see the records behind that count. In the fresh demo, choose **Open record** to inspect RTR-001. Add an IT review to change its priority, then return to the queue. In a second session, choose **Refresh** to see the new counts. Prior decisions remain on the record.
+IT opens on **Priority queue**. Select **Critical** to see the records behind that count. In the fresh demo, choose **Open record** to inspect RTR-001. Add an IT review to change its priority, then return to the queue. Choose **Refresh** to see the saved counts. Prior decisions remain on the record.
 
 Search by ID or name and filter by type, department, status or priority. The five counts and bar chart reflect all filters except priority. Select a count again to remove that priority filter or choose **Clear filters** to start over. Records awaiting an IT assessment appear under **Unreviewed**.
 
 The queue sorts by priority and then earliest deadline, with undated work last at each level. An earlier outstanding subscription notice takes precedence over a later IT deadline. The price flag uses current register values, including the equipment replacement estimate. Retired devices, declined or acquired requests and effective cancellations leave the queue.
 
+### Choose a year or start a plan
+
+Use **Plan year** in **IT → Annual plan** or **Finance** to jump to a saved year. On a first visit the app opens the current calendar year if available, otherwise the nearest available year. Changing years opens the latest revision for that year. Save your work before switching since unsaved selections are discarded.
+
+1. In **IT**, choose **Start a new plan…** in **Plan year**. Enter a four-digit year. Each year has one plan and its own revision history.
+2. Choose whether to carry forward scheduled costs from the latest saved revision of the nearest earlier year. Uncheck the option to start empty. Select **Create [year] draft**.
+3. Turn on **Edit draft** to include reviewed expenses or change the schedule. Choose **Save draft**. When ready, submit the saved plan. Finance can then refresh, select the year and return a new cap. Drafts are visible only in the IT view.
+
+For example, starting 2028 from the untouched 2027 demo brings over the $1,200 laptop once. The $2,000 router, 2027 contingency and Finance cap stay in 2027. Previously selected subscriptions and order services use their scheduled bills for the new year. Carry-forward runs once when the draft is created. Later edits to another year do not rewrite it.
+
 ### Plan submission and Finance return
 
-1. In **IT → Annual plan**, choose **Submit 2027 plan**. The fresh demo starts with returned revision 1. The first submission creates revision 2 with no cap.
-2. In **Finance**, select **Refresh** and confirm the plan ID and revision match IT. Enter `2500` and an optional reason, then select **Return cap**. Zero is a valid cap. Leaving the amount blank keeps the request pending.
-3. In **IT**, select **Refresh**. Verify the same revision shows the returned cap, reason, $500 balance and $700 gap with contingencies.
+1. In **IT → Annual plan**, select **2027** and choose **Submit 2027 plan**. The fresh demo starts with returned revision 1. The first submission creates revision 2 with no cap.
+2. Switch **Demo role** to **Finance**, select **2027** and **Refresh**. Confirm the plan ID and revision match IT. Enter `2500` and an optional reason, then select **Return cap**. Zero is valid. A blank keeps the request pending.
+3. Switch back to **IT**. Reopen **Annual plan**, select **2027** and **Refresh**. Verify the same revision shows the returned cap, reason, $500 balance and $700 gap with contingencies.
 
 ### Revise a returned plan
 
-For the fully funded example, use a $3,200 cap in step 2. If Finance already returned $2,500, IT can submit the unchanged plan again for a new cap. A larger cap alone leaves the laptop deferred.
+For the $2,500 rehearsal, choose **Revise selections → LAP-001 · L1 → Defer**, keep 2028 and **Save revision**. The upper gap falls to zero and the $1,200 purchase remains in 2028. Switch to **Finance** to compare the revised plan with the original.
+
+For a separate fully funded example, use a $3,200 cap in step 2 on a fresh demo. A larger cap alone leaves the laptop deferred.
 
 1. In **IT → Annual plan**, refresh and turn on **Revise selections**. For LAP-001 / L1 choose **Fund as planned**. The preview should show $3,200 planned, $0 remaining and no 2028 laptop purchase.
 2. Review the comparison and any unresolved Critical work. **Required** includes a purchase in the minimum. **Defer** schedules it in a later year. **Reserve** also includes it in this year's upper scenario. These choices leave IT priority and scheduled billing dates intact.
 3. Choose **Save revision** to share the selection under the existing cap. **Submit 2027 plan** starts a separate review for a new cap. Neither action acquires equipment.
 4. In **Finance**, refresh to see the comparison. Use **Plan revision** to read the original submission and its returned cap. Choose **Latest** to return to the current plan.
 
-For development, see the [shared agent guide](AGENTS.md), [project context](docs/context/README.md) and [progress log](docs/context/PROGRESS.md).
+### Plan equipment replacements
+
+1. In **IT → Equipment**, save a device and add an IT review. Enter an estimated replacement cost or leave it blank for a pending quote. A confirmed zero is valid.
+2. Open **Annual plan → Revise selections → Equipment replacements**. Check **Include** for the device. The preview uses the latest review, replacement estimate and IT planned date. Without an IT date, it labels the category policy fallback. If neither date exists, the register needs more detail.
+3. New replacements start as planned in the forecast year. An overdue forecast is offered in the current plan year. Future costs stay outside the annual totals unless IT explicitly funds or reserves them. Choose a classification or schedule, check the preview, then **Save revision**.
+4. For a changed estimate or review, choose **Update** to refresh the existing expense. To follow a changed register year, select **Use IT plan** or **Use Policy fallback** in the schedule. IT can also remove a retired device's replacement from a new revision. Earlier snapshots stay available.
+
+Try **SW-001** in the fictional demo. Mark it **Required** and save. The required figure is $2,000 known with a pending quote. Enter `935.25` as its replacement estimate in Equipment, then update it in the plan. The required figure becomes $2,935.25.
+
+### Finance CSV
+
+In **Finance**, choose **Latest** or a saved **Plan revision**, then **Download revision … CSV** below the expense tables. The filename includes the plan ID, revision and state. To compare versions, download each separately.
+
+- `summary` rows use the displayed plan year. Balance is cap minus planned. Required, planned and upper gaps are separate shortfalls. A blank cap and its comparisons show `awaiting_cap`. A zero cap exports as `0.00`.
+- `quotes` rows count distinct items awaiting prices overall and within each bucket. Totals marked `incomplete` include known amounts only.
+- `line` rows include all scheduled years. Match `year` to `plan_year` for the annual figures. Use `expense_id` to trace linked charges across years. Blank amounts with an unknown flag need a quote. Formula-like text gets a leading apostrophe for spreadsheet safety.
+
+For development, see the [shared agent guide](AGENTS.md), [product requirements](docs/context/REQUIREMENTS.md) and [progress log](docs/context/PROGRESS.md).
 
 ## Equipment register
 
@@ -90,26 +148,29 @@ Software and service orders issue one linked record in **Subscriptions**. Orders
 
 ## Two independent builds
 
-Taylor builds P0–P5 with Codex and uses Claude Code for polishing. Each partner uses a separate repository, environment, database and exports. The team will compare ZIP snapshots using T1–T7, choose a base and integrate selected features for one P6 release.
+Taylor builds P0–P5 with Codex and uses Claude Code for polishing. Each partner develops in a separate repository. Taylor will bring the partner's project files into a new branch and open both builds side by side in [Git worktrees](docs/prompts/DEVELOPMENT_PROMPTS.md#21-compare-both-worktrees). The team will compare T1–T7 with isolated data, choose a base and integrate selected features for one P6 release.
 
 ## Project layout
 
 | Path | Purpose |
 | --- | --- |
 | `AGENTS.md`, `CLAUDE.md` | Shared guidance and Claude's entry point |
-| `docs/context/` | Team scope, product requirements, grading checklist and progress log |
+| `docs/context/` | Current product requirements, grading checklist and progress |
+| `docs/prompts/` | [Working prompt list](docs/prompts/DEVELOPMENT_PROMPTS.md) for the team |
+| `docs/reference/` | [Current capstone scope (PDF)](docs/reference/AssetLogic_Capstone_Scope.pdf) and archived drafts |
 | `requirements.txt` | Python dependencies for installation from the repository root |
 | `app.py`, `storage.py`, `planning.py` | Streamlit entry point, SQLite access and budget calculations |
+| `backup.py`, `views/backup.py` | SQLite snapshots, validation, recovery files and IT controls |
 | `views/` | Streamlit screens for IT and Finance |
-| `sample_data/` | Fictional demo records and the equipment CSV template |
-| `data/` | Local host database and runtime files, excluded from Git |
+| `sample_data/` | [Fictional demo history](sample_data/demo.py), [isolated T2 fixture](sample_data/p0.py) and equipment CSV template |
+| `data/` | Local database and runtime files, excluded from Git |
 | `output/` | Local exports for this checkout, excluded from Git |
 | `tests/`, `tests/fixtures/` | Automated checks and isolated inputs for T1–T7 |
 | `docs/evidence/` | Saved screenshots and test output grouped by build and revision |
 | `docs/submission/` | Capstone memos, presentation and shared submission materials |
 
-## Host storage
+## Local storage
 
-The host uses `data/assetlogic.sqlite3` by default. To change it, set `ASSETLOGIC_DB_PATH` to an absolute file path on the host before starting the app. Keep a separate file for each build. The first initialization creates the tables and loads the P0 example. Reopening the database preserves edits.
+The app uses `data/assetlogic.sqlite3` by default. To change it, set `ASSETLOGIC_DB_PATH` to an absolute file path before starting the app. Keep a separate file for each build. Only the first initialization loads the [demo history](#fictional-demo-history).
 
 Run `python -m unittest discover -s tests -v` in the project environment. Storage tests use temporary databases.

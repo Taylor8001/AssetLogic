@@ -1,3 +1,5 @@
+"""Test equipment CSV round trips and all-or-nothing imports using the sample template."""
+
 import csv
 import os
 import sqlite3
@@ -13,15 +15,19 @@ from streamlit.testing.v1 import AppTest
 from equipment_csv import HEADERS, export_equipment_csv, parse_equipment_csv
 from planning import Item
 from storage import Storage
+from tests.fixtures.p0 import p0_store
 
 
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = (ROOT / "sample_data" / "equipment_template.csv").read_bytes()
+# Keep the first device valid so a row-by-row importer would leave a partial batch.
 IMPOSSIBLE = TEMPLATE.replace(b"2025-06-01", b"2025-02-29")
 EXISTING = TEMPLATE.replace(b"SW-102", b"RTR-001")
 
 
 class EquipmentCSVTests(unittest.TestCase):
+    """Check add-only validation at both preview and confirmation."""
+
     def setUp(self):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -29,7 +35,7 @@ class EquipmentCSVTests(unittest.TestCase):
         env = patch.dict(os.environ, {"ASSETLOGIC_DB_PATH": str(self.path)})
         env.start()
         self.addCleanup(env.stop)
-        self.store = Storage(self.path)
+        self.store = p0_store(self.path)
 
     def csv_page(self):
         app = AppTest.from_file(str(ROOT / "app.py"), default_timeout=60).run()
@@ -39,6 +45,7 @@ class EquipmentCSVTests(unittest.TestCase):
         return app
 
     def snapshot(self):
+        """Capture file bytes and SQL contents to detect writes during a failed import."""
         with closing(sqlite3.connect(self.path)) as db:
             return self.path.read_bytes(), tuple(db.iterdump())
 

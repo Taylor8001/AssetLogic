@@ -1,4 +1,4 @@
-"""T1 purchase decisions and plan snapshots before acquisition."""
+"""Follow T1 purchase decisions and plan snapshots through acquisition."""
 
 import os
 import sqlite3
@@ -25,6 +25,8 @@ REVIEW = Review("R-CAM", "CAM-1", "2026-12-13", "Jo", "High", "No cameras at the
 
 
 class PurchaseRules(unittest.TestCase):
+    """Check unit costs and service fees billed once per order each period."""
+
     def test_target_year_and_one_service_per_order(self):
         self.assertIsNone(CAMERAS.expense(2026, REVIEW))
         line = CAMERAS.expense(2027, REVIEW)
@@ -53,6 +55,8 @@ class PurchaseRules(unittest.TestCase):
 
 
 class PurchaseWorkflow(unittest.TestCase):
+    """Track the camera request, owned devices and linked service across sessions."""
+
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -62,6 +66,7 @@ class PurchaseWorkflow(unittest.TestCase):
         self.addCleanup(env.stop)
         self.store = Storage(self.path)
         self.inventory = self.store.list_items()
+        self.subscriptions = self.store.list_items(record_type="subscription")
 
     def open_app(self):
         app = AppTest.from_file(str(APP), default_timeout=60).run()
@@ -70,6 +75,7 @@ class PurchaseWorkflow(unittest.TestCase):
         return app
 
     def create_request(self, app):
+        """Enter the T1 order and check that inventory still matches the baseline."""
         app.radio(key="it_view").set_value("Purchase requests").run()
         app.text_input(key="request_id").set_value("CAM-1")
         app.text_input(key="request_name").set_value("Entrance cameras")
@@ -88,6 +94,7 @@ class PurchaseWorkflow(unittest.TestCase):
         self.assertEqual(self.store.list_items(), self.inventory)
 
     def review(self, app, decision=None):
+        """Submit the standard assessment with an optional purchase decision."""
         def field(group, label):
             return next(widget for widget in group if widget.label == label)
 
@@ -106,10 +113,16 @@ class PurchaseWorkflow(unittest.TestCase):
         self.assertEqual(self.store.get_item("CAM-1").lifecycle_status, decision or "Proposed")
         self.assertEqual(self.store.list_items(), self.inventory)
 
+    def camera_choices(self, app):
+        """Find plan options for the request and its eventual service subscription."""
+        return [box for box in app.checkbox if "(CAM-1)" in box.label or "(CAM-1-SUB)" in box.label]
+
     def include(self, app):
+        """Preview the $920 increase, then save it as a new 2027 revision."""
         app.radio(key="it_view").set_value("Annual plan").run()
         app.toggle(key="revise_1").set_value(True).run()
-        app.checkbox[0].check().run()
+        camera, = self.camera_choices(app)
+        camera.check().run()
         self.assertEqual(app.metric[1].value, "$2,920.00")
         self.assertEqual(self.store.get_plan("PLAN-2027").revision, 1)
         app.button(key="save_revision").click().run()
@@ -124,7 +137,7 @@ class PurchaseWorkflow(unittest.TestCase):
         self.review(it)
         self.include(it)
         it.toggle(key="revise_2").set_value(True).run()
-        self.assertFalse(it.checkbox)
+        self.assertFalse(self.camera_choices(it))
         self.assertTrue(it.button(key="save_revision").disabled)
         it.toggle(key="revise_2").set_value(False).run()
         it.button(key="submit").click().run()
@@ -158,6 +171,7 @@ class PurchaseWorkflow(unittest.TestCase):
         self.include(it)
         original = self.store.get_plan("PLAN-2027")
         it.radio(key="it_view").set_value("Purchase requests").run()
+        # Keep a second copy of the approved form open to replay the acquisition.
         stale = self.open_app()
         stale.radio(key="it_view").set_value("Purchase requests").run()
         approved = self.store.get_item("CAM-1")
@@ -171,7 +185,7 @@ class PurchaseWorkflow(unittest.TestCase):
         first, second, service = issued = reopened.acquired_items("CAM-1")
         self.assertEqual(len({i.item_id for i in issued}), 3)
         self.assertCountEqual(reopened.list_items(), (*self.inventory, first, second))
-        self.assertEqual(reopened.list_items(record_type="subscription"), (service,))
+        self.assertCountEqual(reopened.list_items(record_type="subscription"), (*self.subscriptions, service))
         for camera in (first, second):
             self.assertEqual((camera.purchase_price_cents, camera.department), (40_000, "Facilities"))
             self.assertEqual(camera.purchase_date, "2027-07-01")
@@ -193,7 +207,7 @@ class PurchaseWorkflow(unittest.TestCase):
         self.assertEqual(Storage(self.path).acquired_items("CAM-1"), issued)
         self.assertEqual(reopened.get_item("CAM-1"), request)
         self.assertCountEqual(reopened.list_items(), (*self.inventory, first, second))
-        self.assertEqual(len(reopened.list_items(record_type="subscription")), 1)
+        self.assertCountEqual(reopened.list_items(record_type="subscription"), (*self.subscriptions, service))
         self.assertEqual(reopened.get_plan("PLAN-2027"), original)
         self.assertEqual(summarize_plan(original.lines, 2027).planned_cents, 292_000)
         self.assertEqual([line for line in original.lines if line.source_id == "CAM-1"],
@@ -220,7 +234,7 @@ class PurchaseWorkflow(unittest.TestCase):
         app.radio(key="it_view").set_value("Annual plan").run()
         app.toggle(key="revise_2").set_value(True).run()
         self.assertFalse(app.exception)
-        self.assertFalse(app.checkbox)
+        self.assertFalse(self.camera_choices(app))
         self.assertTrue(app.button(key="save_revision").disabled)
         self.assertEqual(app.metric[1].value, "$2,920.00")
 
@@ -241,7 +255,7 @@ class PurchaseWorkflow(unittest.TestCase):
         self.assertEqual(self.store.get_item("CAM-1"), approved)
         self.assertEqual(self.store.acquired_items("CAM-1"), ())
         self.assertEqual(self.store.list_items(), self.inventory)
-        self.assertEqual(self.store.list_items(record_type="subscription"), ())
+        self.assertEqual(self.store.list_items(record_type="subscription"), self.subscriptions)
 
     def test_order_subscription_monthly_billing_and_collision(self):
         self.store.add_item(Item("CAM-1-SUB", "Existing ID"))
@@ -286,7 +300,7 @@ class PurchaseWorkflow(unittest.TestCase):
         reopened = Storage(self.path)
         approved = reopened.get_item(item.item_id)
         device, = reopened.acquire_request(item.item_id, approved.revision, details.target_date)
-        self.assertEqual(reopened.list_items(record_type="subscription"), ())
+        self.assertEqual(reopened.list_items(record_type="subscription"), self.subscriptions)
         retired = reopened.retire_item(device.item_id, device.revision)
         self.assertEqual(Storage(self.path).acquired_items(item.item_id), (retired,))
 
@@ -303,12 +317,12 @@ class PurchaseWorkflow(unittest.TestCase):
         self.assertIn("held or declined", stale.warning[0].value)
         self.assertEqual(self.store.get_plan(original.plan_id), original)
         stale.toggle(key="revise_2").set_value(True).run()
-        self.assertFalse(stale.checkbox)
+        self.assertFalse(self.camera_choices(stale))
         self.assertEqual(stale.metric[1].value, "$2,000.00")
         self.review(app, "Declined")
         reopened = self.open_app()
         reopened.toggle(key="revise_2").set_value(True).run()
-        self.assertFalse(reopened.checkbox)
+        self.assertFalse(self.camera_choices(reopened))
         self.assertEqual(reopened.metric[1].value, "$2,000.00")
         reopened.button(key="save_revision").click().run()
         self.assertEqual(self.store.get_plan(original.plan_id, 2), original)

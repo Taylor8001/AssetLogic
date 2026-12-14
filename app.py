@@ -1,12 +1,19 @@
-"""AssetLogic equipment register and annual planning demo."""
+"""Route Streamlit reruns through the IT registers and Finance plan review.
+
+The demo role controls navigation. Both views read the same SQLite database.
+Callbacks receive the record displayed when the user opened the form so
+storage can reject a save if another session has since changed that record.
+"""
 
 from datetime import datetime
 
 import streamlit as st
 
 from planning import PlanRevision
+from plan_csv import export_plan_csv
 from storage import StaleRevisionError, Storage
-from views.annual_plan import edit_selections, save_revision, select_revision, show_plan
+from views.annual_plan import edit_selections, save_revision, select_revision, select_year, show_plan
+from views.backup import backup_panel
 from views.dashboard import priority_queue
 from views.equipment import equipment_register
 from money import dollars, parse_dollars
@@ -14,7 +21,8 @@ from views.reviews import review_register
 
 
 def return_cap(store: Storage, displayed: PlanRevision, key: str) -> None:
-    # Only the form callback writes. Bind the ID and revision before the rerun.
+    """Validate the cap and apply it to the submission Finance reviewed."""
+    # A blank leaves the submission pending. Zero is a valid spending limit.
     amount = st.session_state[key + "_amount"].strip()
     if not amount:
         st.error("Enter a spending cap. Use 0 for a zero cap.")
@@ -34,6 +42,8 @@ def return_cap(store: Storage, displayed: PlanRevision, key: str) -> None:
 
 
 def finance_form(store: Storage, plan: PlanRevision) -> None:
+    """Collect a spending limit and optional reason for one pending revision."""
+    # Isolate unsaved values when Finance switches years or receives a new submission.
     key = f"cap_{plan.plan_id}_{plan.revision}"
     with st.form(key, enter_to_submit=False):
         st.subheader("Return a spending cap to IT")
@@ -45,7 +55,7 @@ def finance_form(store: Storage, plan: PlanRevision) -> None:
 
 
 def submit(store: Storage, displayed: PlanRevision) -> None:
-    # Streamlit binds callback arguments when the button is rendered.
+    """Submit the displayed IT snapshot for a new Finance decision."""
     try:
         store.submit_plan(displayed)
     except StaleRevisionError as error:
@@ -53,18 +63,33 @@ def submit(store: Storage, displayed: PlanRevision) -> None:
 
 
 def main():
+    """Render the selected view and restrict plan edits to the latest revision."""
     st.set_page_config(page_title="AssetLogic", layout="wide")
+    store = Storage()
+    # A restore can reuse IDs and revision numbers from a different dataset.
+    # Discard stale widget values before any form reads them.
+    if st.session_state.get("db_generation", store.generation) != store.generation:
+        st.session_state.clear()
+        st.warning("The database was restored. Previous forms were cleared. Reopen the record before editing.")
+    st.session_state.db_generation = store.generation
+    recovery = st.session_state.pop("recovery_path", None)
+    if recovery:
+        st.success("Backup restored. Your previous records are available in this recovery file.")
+        st.code(recovery, language=None)
     title, roles, actions = st.columns([3, 2, 1], vertical_alignment="center")
     title.title("AssetLogic")
     role = roles.radio("Demo role", ["IT", "Finance"], horizontal=True)
     # A button click reruns the page. Always reread SQLite below, including on Refresh.
     actions.button("Refresh", icon=":material/refresh:", key="refresh")
 
-    store = Storage()
     if role == "IT":
         registers = {"Subscriptions": "subscription", "Purchase requests": "request"}
-        page = st.radio("IT view", ["Priority queue", "Annual plan", "Equipment", *registers],
+        page = st.radio("IT view", ["Priority queue", "Annual plan", "Equipment", *registers,
+                                    "Backup & restore"],
                         horizontal=True, key="it_view")
+        if page == "Backup & restore":
+            backup_panel(store)
+            return
         if page == "Priority queue":
             priority_queue(store)
             return
@@ -75,9 +100,13 @@ def main():
             review_register(store, registers[page])
             return
 
-    plan, original, latest = select_revision(store, "PLAN-2027")
+    # IT and Finance share the same revision selector, figures and comparison.
+    plan_id = select_year(store, role)
+    if plan_id is None:
+        return
+    plan, original, latest = select_revision(store, plan_id, role)
     if plan is None:
-        st.info("PLAN-2027 is missing. Check the host database. No demo records were added.")
+        st.info("This plan is unavailable. Refresh to reload the list of years.")
         return
 
     st.header(f"{plan.year} annual plan")
@@ -98,19 +127,36 @@ def main():
 
     if not latest:
         st.caption("Read-only history. Select Latest to return to the current plan.")
-    editing = (latest and role == "IT" and plan.state in ("returned", "revised")
-               and st.toggle("Revise selections", key=f"revise_{plan.revision}"))
-    preview = edit_selections(store, plan) if editing else plan
-    if preview is None:
-        return
+    draft = plan.state == "draft"
+    if draft:
+        st.info("IT draft. Choose Edit draft to add expenses. Finance sees the plan after submission.")
+    editing = (latest and role == "IT" and plan.state in ("draft", "returned", "revised")
+               and st.toggle("Edit draft" if draft else "Revise selections", key=f"revise_{plan.revision}"))
+    # Rebuild the preview on each rerun. Bind its lines and equipment versions
+    # to the save button so IT saves exactly what was displayed.
+    preview = plan
+    if editing:
+        preview, versions = edit_selections(store, plan)
+        if preview is None:
+            return
     show_plan(preview, original, editing=editing)
+
+    if role == "Finance":
+        st.download_button(
+            f"Download revision {plan.revision} CSV", data=export_plan_csv(plan),
+            file_name=f"{plan.plan_id}-r{plan.revision}-{plan.state}.csv",
+            mime="text/csv", on_click="ignore",
+            help=f"Includes all scheduled years. Totals and gaps cover {plan.year} only.",
+        )
 
     if not latest:
         return
     if editing:
-        st.caption("Saving shares the revised schedule with Finance under the existing cap.")
-        st.button("Save revision", key="save_revision", type="primary", disabled=preview == plan,
-                  on_click=save_revision, args=(store, preview))
+        if not draft:
+            st.caption("Saving shares the revised schedule with Finance under the existing cap.")
+        st.button("Save draft" if draft else "Save revision", key="save_revision",
+                  type="primary", disabled=preview == plan,
+                  on_click=save_revision, args=(store, preview, versions))
     elif role == "Finance":
         if plan.state == "submitted":
             finance_form(store, plan)

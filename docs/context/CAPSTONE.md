@@ -31,7 +31,7 @@ Include a real coding-agent request, what it produced, what a partner personally
 
 - 0:00-0:45. Identify the user, problem and motivation.
 - 0:45-2:30. Demonstrate IT's priority queue, a device decision and one live addition.
-- 2:30-4:30. Demonstrate a returned cap on a second computer, the revised plan and export.
+- 2:30-4:30. In the team's one-computer demo, switch from IT to Finance to return a cap, back to IT to revise, then to Finance for export.
 - 4:30-5:30. Show evidence including a problem case and the observed outcome.
 - 5:30-6:30. Explain an AI-assisted change, human verification and a limitation.
 

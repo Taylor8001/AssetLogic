@@ -9,6 +9,13 @@ from planning import Expense, Review, validate_date
 
 @dataclass(frozen=True)
 class Subscription:
+    """Represent an existing license and IT's proposed or confirmed renewal.
+
+    unit_price_cents covers one seat for one billing period. The usage
+    window informs the decision. Confirmation and the effective date
+    determine when the proposed seat count applies to bills.
+    """
+
     item_id: str
     purchased_seats: int
     active_seats: int
@@ -53,25 +60,38 @@ class Subscription:
 
     @property
     def usage_days(self) -> int:
+        """Count both endpoints of the observed usage window."""
         return (date.fromisoformat(self.usage_end) - date.fromisoformat(self.usage_start)).days + 1
 
     def seats_on(self, day: date) -> int:
+        """Return the billable seat count on the given date."""
         # Select an absolute count. A rerun never subtracts another reduction.
         if self.confirmed and day.isoformat() >= self.effective_date:
             return self.proposed_seats
         return self.purchased_seats
 
     def annual_cost(self, seats: int) -> int | None:
+        """Annualize a fixed seat count in cents for comparing renewal options.
+
+        Zero seats cost zero even when the unit price is unknown. Use
+        scheduled_cents for a year in which the seat count can change.
+        """
         if self.unit_price_cents is None:
             return None if seats else 0
         return seats * self.unit_price_cents * (12 if self.billing_period == "Monthly" else 1)
 
     @property
     def savings_cents(self) -> int | None:
+        """Return the annualized price difference, which can precede confirmation."""
         return self.annual_cost(self.purchased_seats - self.proposed_seats)
 
     def bills(self, year: int) -> tuple[tuple[date, int, int | None], ...]:
-        """One bill per due date, clamping short months without drifting the next due date."""
+        """Return (due date, seats, cents) for each date with billable seats.
+
+        An existing subscription can bill before the renewal month. Each
+        due date uses the original renewal day, clamped for short months.
+        Confirmed changes apply to whole bills on or after their effective date.
+        """
         renewal = date.fromisoformat(self.renewal_date)
         months = range(1, 13) if self.billing_period == "Monthly" else (renewal.month,)
         rows = []
@@ -84,10 +104,15 @@ class Subscription:
         return tuple(rows)
 
     def scheduled_cents(self, year: int) -> int | None:
+        """Sum the year's bills in cents, returning None if a due bill is unpriced."""
         amounts = [amount for _, _, amount in self.bills(year)]
         return None if None in amounts else sum(amounts)
 
     def expense(self, year: int, review: Review) -> Expense:
+        """Build a required line using scheduled bills and the matching IT review.
+
+        Raise ValueError if the review belongs to a different item.
+        """
         if review.item_id != self.item_id:
             raise ValueError("Use the IT review for this subscription.")
         return Expense(self.item_id, f"SUB:{self.item_id}", year, "required", review.priority,

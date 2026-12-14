@@ -1,19 +1,21 @@
 # AssetLogic | Scope and acceptance criteria
 
-Version of December 12, 2026. IT staff need one place to find important equipment, renewal and purchase decisions. Finance needs a defensible range and a way to return a cap. A small business owner can perform both roles. Larger organizations can demonstrate the same handoff with two computers. The class demo uses one fictional organization.
+December 13, 2026. IT staff need one place to find important equipment, renewal and purchase decisions. Finance needs a defensible range and a way to return a cap. Both presenters use one computer and one fictional organization.
 
 Each part below is planned work. Check the repository for actual implementation. Follow AGENTS.md for engineering conventions. The student team may adapt suggested paths or defaults and record the reason in PROGRESS.md.
 
 ## P0. Shared foundation and first handoff | Each build
 
-- One Python Streamlit host serves both workstations. SQLite lives on durable storage on that host. For a new project, prefer app.py, storage.py, planning.py, separate view modules, sample_data/ and tests/. Keep the entry point simple.
+- Run Python and Streamlit on localhost with one persistent local SQLite file. After installing dependencies, the classroom workflow must work offline in one browser, without external services or accounts.
 - Use a visible IT / Finance selector for the demo. Both views load the same records. A Refresh action rereads committed data. Preserve saved work across reruns, browser reconnects and a server restart.
-- Use the same meanings, input values and expected outcomes across both builds. First integrate a small 2027 request for RTR-001 and LAP-001. Prove one cap can be saved and reread from the other session. Run this early enough to fix connectivity or persistence.
+- Use the same test inputs and expected outcomes across both builds. Submit the isolated 2027 plan for RTR-001 and LAP-001, switch to Finance to return a cap, then switch back to IT to verify it.
 - Suggested starting contract for a fresh repository. One stable item ID per record. A plan has an ID, year, revision, state and line items. Each line has a source ID, expense ID, year, bucket, priority, reason, one-time cents and recurring cents due that year. The expense ID connects a deferred purchase across years. Explicit zero means no charge. A missing expected amount means a quote is outstanding.
-- Each implementation provides read/write functions for items, dated reviews, submissions, returned caps and revisions. Use a pure summarize_plan(lines, year, cap_cents=None) function. Use the P0 example in PROGRESS.md. Within each implementation use one summary for charts, plan review and CSV.
-- Suggested defaults for a short build are USD, calendar years, ISO dates, a 60-day warning window and category lifespans stored in one configuration table or mapping. Make the evaluation date controllable for repeatable tests. Document chosen defaults. The host and final public link require team verification.
+- Each implementation provides read/write functions for items, dated reviews, submissions, returned caps and revisions. Use a pure `summarize_plan(lines, year, cap_cents=None)` function. See [the runnable P0 example](../../sample_data/p0.py). Within each implementation use one summary for charts, plan review and CSV.
+- Suggested defaults are USD, calendar years, ISO dates, a 60-day warning window and category lifespans stored in one mapping. Make the evaluation date controllable for repeatable tests.
 
-**Pass when** the same plan ID, revision and cap are visible on two computers after refresh and after the host restarts. A stale save asks the user to reload. The first shared example can be completed incrementally with P4.
+- Taylor’s build supports a full offline transfer via one SQLite backup file. Preview an app-created backup, confirm replacement, save the prior database as a recovery file and restore atomically. Verify histories, links, financial decisions and independent edits after reopening. Reject incompatible files, stale previews and stale saves. Use disposable data to test recovery.
+
+**Pass when** IT and Finance show the same plan ID, revision and cap after switching roles, refreshing and restarting the local app. A stale save asks the user to reload.
 
 ## P1. Equipment, reviews and inventory exchange | Each build
 
@@ -71,7 +73,7 @@ Seed a fresh database once using checked-in fictional data or a deterministic ge
 | T4 license | 50 seats at $120 per year, 18 active over 90 days, proposed 25. | $6,000 current, $3,000 proposed, $3,000 potential annual savings. Apply once upon effective renewal. |
 | T5 limits | Use T2 with $1,800, zero and blank caps. Then add a critical item with no quote. | Required gaps $200 and $2,000. Blank awaits review. Known totals carry an incomplete flag and one unknown. |
 | T6 dates | Check expired, today, day 60, day 61 and unknown, with an independent support date. | Separate flags and unchanged IT priority. A deferral preserves the policy date. |
-| T7 shared state | IT submits, Finance returns the cap, IT refreshes and revises, Finance exports. Restart host. Try saving an older revision. | Both computers see the same durable plan. Export matches. Stale write rejected, no new seed rows. |
+| T7 local handoff | Offline on one computer, IT submits T2, Finance returns $2,500, IT refreshes and revises, Finance reopens both versions and exports. Restart with the same file. Test a stale save locally. | Both roles recover the same decisions. Each CSV matches its selected revision. No duplicate seed data. Stale writes fail. Record automated and manual results separately. |
 
 ## Selection and integration after P5
 
@@ -81,8 +83,8 @@ Recommend a base that reliably runs the complete workflow and minimizes risky in
 
 ## P6. Integration and release | Final team build
 
-Run a clean install, verify two devices, capture actual evidence and complete CAPSTONE.md. Document setup, sample inputs, roles, storage path, limitations and public access in the project's README. Test the public link while signed out. Both partners rehearse the same 5-8 minute demonstration.
+Run a clean install, repeat the one-computer rehearsal, capture actual evidence and complete [CAPSTONE.md](CAPSTONE.md). Document setup, sample inputs, roles, storage path, limitations and public access in the README. Test the public download while signed out. Both partners rehearse the same 5–8 minute demonstration.
 
 ## Scope boundary
 
-Keep P0-P6 focused. Editable policy controls, extra charts, repair costs, a manager request view and printable PDF reporting are stretch items after the core passes. Automatic prioritization, live license integrations, network discovery, organization sign-in, enforced permissions and managed backup automation belong to later development.
+The course release covers equipment CSV import and export plus Finance CSV reporting. IT backup and restore uses a native SQLite file for a complete transfer. A third CSV format is unnecessary. Network hosting, live synchronization, user accounts, enforced permissions, automatic discovery and vendor integrations are outside the classroom workflow. Editable policy controls, extra charts, repair costs, a manager request view and PDF reports remain stretch ideas.

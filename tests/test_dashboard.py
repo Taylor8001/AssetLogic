@@ -22,6 +22,8 @@ APP = Path(__file__).resolve().parents[1] / "app.py"
 
 
 class DashboardTests(unittest.TestCase):
+    """Check that counts, filters and navigation agree across all three registers."""
+
     def setUp(self):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -44,6 +46,8 @@ class DashboardTests(unittest.TestCase):
                                       record_type="request"))
         order = PurchaseRequest("REQ-1", "Equipment", "Monitor entrances", 2, None, "2027-07-01")
         self.request = store.save_request(request, order)
+        # Among Critical items, the May notice deadline puts LIC-1 ahead of
+        # RTR-1 despite its later review deadline. The undated switch comes last.
         for key, priority, deadline in (
             ("SW-1", "Critical", None), ("RTR-1", "Critical", "2027-06-01"),
             ("LIC-1", "Critical", "2027-06-20"), ("REQ-1", "Severe", "2027-04-30"),
