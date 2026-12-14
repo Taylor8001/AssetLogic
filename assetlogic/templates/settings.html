@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Settings{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Settings</h1></div>
+<div class="grid-2">
+  <form class="card form" method="post">
+    <h2>Warning thresholds &amp; forecasting</h2>
+    {% for key, (label, lo, hi) in labels.items() %}
+      <label>{{ label }}
+        <input name="{{ key }}" type="number" min="{{ lo }}" max="{{ hi }}" step="{{ '0.1' if key == 'annual_price_increase' else '1' }}"
+               value="{{ (settings[key] * 100)|round(2) if key == 'annual_price_increase' else settings[key] }}">
+      </label>
+    {% endfor %}
+    <div class="actions"><button class="btn">Save settings</button></div>
+  </form>
+
+  <section class="card" id="policies">
+    <h2>Lifecycle policies</h2>
+    <p class="muted small">Expected useful life by category. Categories without a policy use <em>Other</em>.</p>
+    <table>
+      <thead><tr><th>Category</th><th class="num">Lifespan (years)</th><th></th></tr></thead>
+      <tbody>
+      {% for cat, yrs in lifespans.items() %}
+        <tr>
+          <td>{{ cat }}</td>
+          <td class="num">
+            <form class="inline-form" method="post" action="{{ url_for('policy_save') }}">
+              <input type="hidden" name="category" value="{{ cat }}">
+              <input class="narrow" type="number" name="lifespan_years" min="1" max="30" value="{{ yrs }}" aria-label="{{ cat }} lifespan">
+              <button class="btn btn-link small">Save</button>
+            </form>
+          </td>
+          <td>{% if cat != 'Other' %}<form method="post" action="{{ url_for('policy_delete') }}"><input type="hidden" name="category" value="{{ cat }}"><button class="btn btn-link small">Remove</button></form>{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <form class="inline-form" method="post" action="{{ url_for('policy_save') }}">
+      <input name="category" placeholder="New category" maxlength="60" aria-label="New category">
+      <input class="narrow" type="number" name="lifespan_years" min="1" max="30" placeholder="Years" aria-label="Years">
+      <button class="btn">Add policy</button>
+    </form>
+  </section>
+</div>
+
+<div class="grid-2">
+  <section class="card">
+    <h2>Sample data</h2>
+    <p>Load fictional sample assets (Riverbend Dental Group) to explore the app. Existing assets with the same tags are not changed.</p>
+    <form method="post" action="{{ url_for('load_sample') }}"><button class="btn btn-secondary">Load sample data</button></form>
+  </section>
+  <section class="card danger" id="danger">
+    <h2>Remove all assets</h2>
+    <p>Deletes every asset and its maintenance history. Policies and settings are kept. Export a CSV first if you need a backup.</p>
+    <form class="inline-form" method="post" action="{{ url_for('clear_assets') }}">
+      <input name="confirm" placeholder="Type DELETE" aria-label="Type DELETE to confirm">
+      <button class="btn btn-danger">Remove all</button>
+    </form>
+  </section>
+</div>
+{% endblock %}

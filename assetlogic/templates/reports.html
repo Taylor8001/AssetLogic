@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Reports{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Reports</h1></div>
+<div class="report-grid">
+  <section class="card">
+    <h2>Management summary</h2>
+    <p>A one-page, printable overview for owners and managers: key metrics, budget forecast, spending by department and top findings.</p>
+    <a class="btn" href="{{ url_for('summary') }}">Open summary</a>
+  </section>
+  <section class="card">
+    <h2>Inventory with analysis</h2>
+    <p>Every asset with its age, replacement date, warranty and support status and priority. Can be re-imported.</p>
+    <a class="btn btn-secondary" href="{{ url_for('export', kind='inventory') }}">Download CSV</a>
+  </section>
+  <section class="card">
+    <h2>Findings</h2>
+    <p>All assets needing review, sorted by priority, for follow-up or a ticketing system.</p>
+    <a class="btn btn-secondary" href="{{ url_for('export', kind='findings') }}">Download CSV</a>
+  </section>
+  <section class="card">
+    <h2>Budget forecast</h2>
+    <p>Projected replacement spending per year, with the assets behind each figure.</p>
+    <a class="btn btn-secondary" href="{{ url_for('export', kind='forecast') }}">Download CSV</a>
+  </section>
+</div>
+{% endblock %}

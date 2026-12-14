@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% from "_priority.html" import badge %}
+{% block title %}Asset Inventory{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Asset Inventory <small>{{ rows|length }} of {{ total }}</small></h1>
+  <div class="actions">
+    <a class="btn" href="{{ url_for('asset_new') }}">Add asset</a>
+    <a class="btn btn-secondary" href="{{ url_for('import_page') }}">Import CSV</a>
+    <a class="btn btn-secondary" href="{{ url_for('export', kind='inventory') }}">Export CSV</a>
+  </div>
+</div>
+
+<form class="filters card" method="get">
+  <input type="search" name="q" value="{{ filters.q }}" placeholder="Search tag, name, user, notes" aria-label="Search">
+  <select name="department" aria-label="Department"><option value="">All departments</option>{% for d in departments %}<option {{ 'selected' if filters.department == d }}>{{ d }}</option>{% endfor %}</select>
+  <select name="category" aria-label="Category"><option value="">All categories</option>{% for c in categories %}<option {{ 'selected' if filters.category == c }}>{{ c }}</option>{% endfor %}</select>
+  <select name="status" aria-label="Status"><option value="">All statuses</option>{% for s in statuses %}<option {{ 'selected' if filters.status == s }}>{{ s }}</option>{% endfor %}</select>
+  <select name="priority" aria-label="Priority"><option value="">All priorities</option>{% for p in priorities %}<option {{ 'selected' if filters.priority == p }}>{{ p }}</option>{% endfor %}</select>
+  <select name="sort" aria-label="Sort"><option value="priority" {{ 'selected' if sort=='priority' }}>Sort: priority</option><option value="tag" {{ 'selected' if sort=='tag' }}>Sort: tag</option><option value="replacement" {{ 'selected' if sort=='replacement' }}>Sort: replacement date</option><option value="age" {{ 'selected' if sort=='age' }}>Sort: oldest first</option><option value="cost" {{ 'selected' if sort=='cost' }}>Sort: highest cost</option></select>
+  <button class="btn">Apply</button>
+  <a class="btn btn-link" href="{{ url_for('assets') }}">Clear</a>
+</form>
+
+<section class="card">
+{% if rows %}
+<div class="table-wrap">
+<table>
+  <thead><tr><th>Tag</th><th>Name</th><th>Category</th><th>Department</th><th>Status</th><th class="num">Age (yrs)</th><th>Replace by</th><th>Warranty</th><th>Support</th><th class="num">Cost</th><th>Priority</th></tr></thead>
+  <tbody>
+  {% for a in rows %}
+    <tr>
+      <td><a href="{{ url_for('asset_detail', asset_id=a.asset.id) }}">{{ a.asset.asset_tag }}</a></td>
+      <td>{{ a.asset.name }}</td><td>{{ a.asset.category }}</td><td>{{ a.asset.department }}</td><td>{{ a.asset.status }}</td>
+      <td class="num">{{ a.age_years }}</td>
+      <td class="nowrap {{ 'late' if a.days_to_replacement < 0 }}">{{ a.replacement_date }}</td>
+      <td class="state">{{ a.warranty_state }}</td><td class="state">{{ a.support_state }}</td>
+      <td class="num">{{ a.asset.purchase_cost|money }}</td>
+      <td>{{ badge(a.priority) }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% elif total == 0 %}
+  <p class="muted">No assets yet. <a href="{{ url_for('import_page') }}">Import a CSV</a> or <a href="{{ url_for('asset_new') }}">add one</a>.</p>
+{% else %}
+  <p class="muted">No assets match these filters. <a href="{{ url_for('assets') }}">Clear filters</a></p>
+{% endif %}
+</section>
+{% endblock %}

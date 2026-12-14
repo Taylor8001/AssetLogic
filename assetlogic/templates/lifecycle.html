@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% from "_priority.html" import badge %}
+{% block title %}Lifecycle Planning{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Lifecycle Planning</h1>
+  <div class="actions">
+    <a class="btn btn-secondary" href="{{ url_for('export', kind='findings') }}">Export findings CSV</a>
+    <a class="btn btn-secondary" href="{{ url_for('export', kind='forecast') }}">Export forecast CSV</a>
+  </div>
+</div>
+
+<section class="card">
+  <h2>Replacement budget forecast</h2>
+  {% include "_chart.html" %}
+  <table>
+    <thead><tr><th>Year</th><th class="num">Assets</th><th class="num">Projected cost</th><th>Assets included</th></tr></thead>
+    <tbody>
+    {% for year, v in forecast|dictsort %}
+      <tr><td>{{ year }}{% if year == today.year %} <small>(incl. overdue)</small>{% endif %}</td><td class="num">{{ v.count }}</td><td class="num">{{ v.cost|money }}</td>
+        <td class="small">{% for tag, c in v.assets %}<a href="{{ url_for('assets', q=tag) }}">{{ tag }}</a>{{ ', ' if not loop.last }}{% else %}—{% endfor %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p class="muted small">Projected cost = purchase cost × (1 + {{ (settings.annual_price_increase*100)|round(1) }}%) ^ years from purchase to replacement year. Retired and disposed assets are excluded.</p>
+</section>
+
+<section class="card">
+  <div class="page-head">
+    <h2>Findings for review <small>{{ findings|length }}</small></h2>
+    <form method="get" class="inline-form">
+      <select name="priority" onchange="this.form.submit()" aria-label="Priority">
+        <option value="">All priorities</option>
+        {% for p in priorities %}<option {{ 'selected' if priority == p }}>{{ p }}</option>{% endfor %}
+      </select>
+      <noscript><button class="btn">Filter</button></noscript>
+    </form>
+  </div>
+  {% if findings %}
+  <table>
+    <thead><tr><th>Priority</th><th>Asset</th><th>Name</th><th>Department</th><th>Finding</th><th>Date</th><th>Detail</th></tr></thead>
+    <tbody>
+    {% for f in findings %}
+      <tr><td>{{ badge(f.priority) }}</td><td><a href="{{ url_for('asset_detail', asset_id=f.asset_id) }}">{{ f.asset_tag }}</a></td><td>{{ f.name }}</td><td>{{ f.department }}</td><td>{{ f.finding }}</td><td class="nowrap">{{ f.due_date or '' }}</td><td class="small">{{ f.detail }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted">No findings{{ ' at this priority' if priority }}.</p>{% endif %}
+  <p class="muted small">Priority rules: Critical = recorded support end date has passed · High = past policy lifespan · Medium = warranty expiring, replacement or support end approaching · Low = warranty already expired.</p>
+</section>
+{% endblock %}

@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% from "_priority.html" import badge %}
+{% block title %}{{ a.asset.asset_tag }}{% endblock %}
+{% block content %}
+{% set s = a.asset %}
+<div class="page-head">
+  <h1>{{ s.asset_tag }} <small>{{ s.name }}</small> {{ badge(a.priority) }}</h1>
+  <div class="actions">
+    <a class="btn" href="{{ url_for('asset_edit', asset_id=s.id) }}">Edit</a>
+    <form method="post" action="{{ url_for('asset_delete', asset_id=s.id) }}" onsubmit="return confirm('Delete {{ s.asset_tag }} and its maintenance history? This cannot be undone.');">
+      <button class="btn btn-danger">Delete</button>
+    </form>
+  </div>
+</div>
+
+<div class="grid-2">
+  <section class="card">
+    <h2>Details</h2>
+    <dl class="details">
+      <dt>Category</dt><dd>{{ s.category }}</dd>
+      <dt>Department</dt><dd>{{ s.department or '—' }}</dd>
+      <dt>Status</dt><dd>{{ s.status }}</dd>
+      <dt>Assigned to</dt><dd>{{ s.assigned_to or '—' }}</dd>
+      <dt>Purchase date</dt><dd>{{ s.purchase_date }}</dd>
+      <dt>Purchase cost</dt><dd>{{ s.purchase_cost|money }}</dd>
+      <dt>Notes</dt><dd>{{ s.notes or '—' }}</dd>
+    </dl>
+  </section>
+  <section class="card">
+    <h2>Lifecycle</h2>
+    <dl class="details">
+      <dt>Age</dt><dd>{{ a.age_years }} years</dd>
+      <dt>Policy lifespan</dt><dd>{{ a.lifespan_years }} years ({{ s.category }})</dd>
+      <dt>Recommended replacement</dt><dd class="{{ 'late' if a.days_to_replacement < 0 }}">{{ a.replacement_date }} ({{ a.days_to_replacement|abs }} days {{ 'ago' if a.days_to_replacement < 0 else 'from now' }})</dd>
+      <dt>Warranty end</dt><dd>{{ s.warranty_end or '—' }} · {{ a.warranty_state }}</dd>
+      <dt>End of support</dt><dd>{{ s.support_end or '—' }} · {{ a.support_state }}</dd>
+      <dt>Maintenance spend</dt><dd>{{ maintenance_total|money }}{% if maintenance_total > 0 and s.purchase_cost %} ({{ (maintenance_total / s.purchase_cost * 100)|round(0)|int }}% of purchase cost){% endif %}</dd>
+    </dl>
+    {% if a.findings %}
+      <h3>Findings for review</h3>
+      <ul class="findings">{% for f in a.findings %}<li>{{ badge(f.priority) }} <strong>{{ f.finding }}</strong>: {{ f.detail }}</li>{% endfor %}</ul>
+    {% elif a.priority == 'Inactive' %}<p class="muted">This asset is {{ s.status|lower }} and is excluded from findings and forecasts.</p>
+    {% else %}<p class="muted">No findings.</p>{% endif %}
+  </section>
+</div>
+
+<section class="card" id="maintenance">
+  <h2>Maintenance history</h2>
+  {% if records %}
+  <table>
+    <thead><tr><th>Date</th><th>Description</th><th class="num">Cost</th><th></th></tr></thead>
+    <tbody>
+    {% for r in records %}
+      <tr><td>{{ r.date }}</td><td>{{ r.description }}</td><td class="num">{{ r.cost|money }}</td>
+        <td><form method="post" action="{{ url_for('maintenance_delete', record_id=r.id) }}"><input type="hidden" name="asset_id" value="{{ s.id }}"><button class="btn btn-link small">Remove</button></form></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted">No maintenance recorded.</p>{% endif %}
+  <form class="inline-form" method="post" action="{{ url_for('maintenance_add', asset_id=s.id) }}">
+    <input type="date" name="date" value="{{ today.isoformat() }}" max="{{ today.isoformat() }}" aria-label="Date">
+    <input name="description" placeholder="Repair or service performed" maxlength="300" aria-label="Description">
+    <input name="cost" inputmode="decimal" placeholder="Cost" aria-label="Cost">
+    <button class="btn">Add record</button>
+  </form>
+</section>
+<p><a href="{{ url_for('assets') }}">← Back to inventory</a></p>
+{% endblock %}

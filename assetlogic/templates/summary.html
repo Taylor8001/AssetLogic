@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% from "_priority.html" import badge %}
+{% block title %}Management summary{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>IT Asset Management Summary <small>as of {{ today.strftime('%B %d, %Y') }}</small></h1>
+  <div class="actions no-print"><button class="btn" onclick="window.print()">Print / save as PDF</button></div>
+</div>
+
+<section class="card">
+  <h2>Overview</h2>
+  <p>The organization has <strong>{{ metrics.total_assets }}</strong> recorded IT assets ({{ metrics.active_assets }} in use) with a total acquisition cost of <strong>{{ metrics.total_acquisition_cost|money0 }}</strong>.
+  {% if metrics.support_expired %}<strong>{{ metrics.support_expired|plural('asset') }}</strong> {{ 'is' if metrics.support_expired == 1 else 'are' }} running past the recorded end-of-support date and should be reviewed first, since they may no longer receive security updates.{% endif %}
+  {{ metrics.replacement_due|plural('asset') }} {{ 'is' if metrics.replacement_due == 1 else 'are' }} past or near the planned replacement date, and {{ metrics.warranty_expiring|plural('warranty', 'warranties') }} expire{{ 's' if metrics.warranty_expiring == 1 }} within {{ settings.warranty_warning_days }} days{% if metrics.warranty_expiring %}; use them for any known repairs before they lapse{% endif %}.
+  Projected replacement spending is <strong>{{ metrics.current_year_replacement_cost|money0 }}</strong> for {{ today.year }} and <strong>{{ metrics.forecast_total|money0 }}</strong> over {{ settings.forecast_years }} years.
+  {% if maintenance_total %}Recorded maintenance spending to date is {{ maintenance_total|money0 }}.{% endif %}</p>
+  <ul class="stats">{% for p, n in counts.items() %}<li>{{ badge(p) }} {{ n|plural("finding") }}</li>{% endfor %}</ul>
+</section>
+
+<div class="grid-2">
+  <section class="card">
+    <h2>Replacement budget forecast</h2>
+    {% include "_chart.html" %}
+  </section>
+  <section class="card">
+    <h2>By department</h2>
+    <table>
+      <thead><tr><th>Department</th><th class="num">Assets</th><th class="num">Acquisition cost</th><th class="num">Need attention</th></tr></thead>
+      <tbody>{% for d, v in by_dept|dictsort %}<tr><td>{{ d }}</td><td class="num">{{ v.assets }}</td><td class="num">{{ v.cost|money0 }}</td><td class="num">{{ v.attention }}</td></tr>{% endfor %}</tbody>
+    </table>
+  </section>
+</div>
+
+<section class="card">
+  <h2>Assets to review first <small>{{ top|length }} critical or high priority</small></h2>
+  {% if top %}
+  <table>
+    <thead><tr><th>Priority</th><th>Asset</th><th>Department</th><th>Findings</th><th class="num">Age</th></tr></thead>
+    <tbody>{% for a in top %}<tr><td>{{ badge(a.priority) }}</td><td>{{ a.asset.asset_tag }} <small>{{ a.asset.name }}</small></td><td>{{ a.asset.department }}</td>
+      <td class="small">{% for f in a.findings %}{{ f.finding }}{{ '; ' if not loop.last }}{% endfor %}</td><td class="num">{{ a.age_years }} yrs</td></tr>{% endfor %}</tbody>
+  </table>
+  {% else %}<p class="muted">No critical or high-priority findings.</p>{% endif %}
+  <p class="muted small">Findings are indicators for human review based on recorded dates and the organization's lifecycle policies. They are not proof that equipment is defective or must be replaced.</p>
+</section>
+{% endblock %}

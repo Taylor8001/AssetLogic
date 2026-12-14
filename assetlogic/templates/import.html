@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Import CSV{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Import inventory from CSV</h1></div>
+<div class="grid-2">
+  <form class="card form" method="post" enctype="multipart/form-data">
+    <h2>Upload</h2>
+    <label>CSV file<input type="file" name="file" accept=".csv,text/csv" required></label>
+    <fieldset>
+      <legend>If an asset tag already exists</legend>
+      <label class="radio"><input type="radio" name="on_duplicate" value="skip" checked> Skip it (keep what's in AssetLogic)</label>
+      <label class="radio"><input type="radio" name="on_duplicate" value="update"> Update it with the spreadsheet's values</label>
+    </fieldset>
+    <div class="actions"><button class="btn">Import</button></div>
+  </form>
+  <section class="card">
+    <h2>Spreadsheet format</h2>
+    <p>Export your existing inventory from Excel or Google Sheets as CSV. Column names are matched flexibly (e.g. <em>Tag</em>, <em>Asset ID</em> or <em>Asset Tag</em>).</p>
+    <p><strong>Required:</strong> asset_tag, category, purchase_date, purchase_cost<br>
+       <strong>Optional:</strong> name, department, status, warranty_end, support_end, assigned_to, notes</p>
+    <p>Dates may be YYYY-MM-DD or MM/DD/YYYY. Costs may include $ and commas. Rows with problems are skipped and listed so you can fix them; valid rows are still imported.</p>
+    <p><a href="{{ url_for('static', filename='import_template.csv') }}" download>Download a blank template</a></p>
+  </section>
+</div>
+
+{% if result %}
+<section class="card">
+  <h2>Import results</h2>
+  <ul class="stats">
+    <li><strong>{{ result.added }}</strong> added</li>
+    <li><strong>{{ result.updated }}</strong> updated</li>
+    <li><strong>{{ result.skipped }}</strong> skipped (already existed)</li>
+    <li><strong>{{ result.errors|length }}</strong> rejected</li>
+  </ul>
+  {% if result.errors %}<h3>Rejected rows</h3><ul class="errors">{% for e in result.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+  {% if result.warnings %}<h3>Warnings</h3><ul class="warnings">{% for w in result.warnings %}<li>{{ w }}</li>{% endfor %}</ul>{% endif %}
+  <p><a class="btn" href="{{ url_for('assets') }}">View inventory</a></p>
+</section>
+{% endif %}
+{% endblock %}

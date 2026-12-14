@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Edit asset' if editing else 'Add asset' }}{% endblock %}
+{% block content %}
+<div class="page-head"><h1>{{ 'Edit ' ~ form.asset_tag if editing else 'Add asset' }}</h1></div>
+<form class="card form" method="post" novalidate>
+  <div class="form-grid">
+    <label>Asset tag *<input name="asset_tag" value="{{ form.asset_tag or '' }}" required maxlength="40" placeholder="e.g. LAP-024"></label>
+    <label>Name / model<input name="name" value="{{ form.name or '' }}" maxlength="200" placeholder="e.g. Dell Latitude 5440"></label>
+    <label>Category *
+      <input name="category" list="categories" value="{{ form.category or '' }}" required>
+      <datalist id="categories">{% for c in categories %}<option value="{{ c }}">{% endfor %}</datalist>
+    </label>
+    <label>Department<input name="department" value="{{ form.department or '' }}" maxlength="80"></label>
+    <label>Status<select name="status">{% for s in statuses %}<option {{ 'selected' if form.status == s }}>{{ s }}</option>{% endfor %}</select></label>
+    <label>Assigned to<input name="assigned_to" value="{{ form.assigned_to or '' }}" maxlength="120"></label>
+    <label>Purchase date *<input type="date" name="purchase_date" value="{{ form.purchase_date or '' }}" required max="{{ today.isoformat() }}"></label>
+    <label>Purchase cost ($) *<input name="purchase_cost" inputmode="decimal" value="{{ form.purchase_cost if form.purchase_cost is not none else '' }}" required placeholder="1250.00"></label>
+    <label>Warranty end date<input type="date" name="warranty_end" value="{{ form.warranty_end or '' }}"></label>
+    <label>End-of-support date<input type="date" name="support_end" value="{{ form.support_end or '' }}"><small>Vendor's published end of security updates, if known.</small></label>
+    <label class="wide">Notes<textarea name="notes" rows="3" maxlength="1000">{{ form.notes or '' }}</textarea></label>
+  </div>
+  <div class="actions">
+    <button class="btn">{{ 'Save changes' if editing else 'Add asset' }}</button>
+    <a class="btn btn-link" href="{{ url_for('asset_detail', asset_id=asset_id) if editing else url_for('assets') }}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

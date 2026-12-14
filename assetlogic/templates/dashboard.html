@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% from "_priority.html" import badge %}
+{% block title %}Dashboard{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Dashboard</h1>
+  <div class="actions">
+    <a class="btn" href="{{ url_for('asset_new') }}">Add asset</a>
+    <a class="btn btn-secondary" href="{{ url_for('import_page') }}">Import CSV</a>
+  </div>
+</div>
+
+{% if metrics.total_assets == 0 %}
+  <section class="card empty">
+    <h2>No assets yet</h2>
+    <p>Import your existing inventory spreadsheet as a CSV, add assets one at a time, or load the fictional sample data to explore.</p>
+    <div class="actions">
+      <a class="btn" href="{{ url_for('import_page') }}">Import CSV</a>
+      <a class="btn btn-secondary" href="{{ url_for('asset_new') }}">Add asset</a>
+      <form method="post" action="{{ url_for('load_sample') }}"><button class="btn btn-secondary">Load sample data</button></form>
+    </div>
+  </section>
+{% else %}
+<section class="metrics">
+  <a class="metric" href="{{ url_for('assets') }}"><span>Total assets</span><strong>{{ metrics.total_assets }}</strong><small>{{ metrics.active_assets }} in use</small></a>
+  <a class="metric warn" href="{{ url_for('lifecycle') }}"><span>Replacement due</span><strong>{{ metrics.replacement_due }}</strong><small>overdue or within {{ settings.replacement_warning_days }} days</small></a>
+  <a class="metric warn" href="{{ url_for('lifecycle', priority='Medium') }}"><span>Warranty expiring</span><strong>{{ metrics.warranty_expiring }}</strong><small>within {{ settings.warranty_warning_days }} days</small></a>
+  <a class="metric crit" href="{{ url_for('lifecycle', priority='Critical') }}"><span>Support expired</span><strong>{{ metrics.support_expired }}</strong><small>recorded end-of-support passed</small></a>
+  <div class="metric"><span>Total acquisition cost</span><strong>{{ metrics.total_acquisition_cost|money0 }}</strong><small>all recorded assets</small></div>
+  <div class="metric"><span>Replacement budget {{ today.year }}</span><strong>{{ metrics.current_year_replacement_cost|money0 }}</strong><small>{{ settings.forecast_years }}-yr total {{ metrics.forecast_total|money0 }}</small></div>
+</section>
+
+<div class="grid-2">
+  <section class="card">
+    <h2>Assets requiring attention <small>({{ attention_count }} assets)</small></h2>
+    {% if attention %}
+    <table>
+      <thead><tr><th>Asset</th><th>Department</th><th>Finding</th><th>Date</th><th>Priority</th></tr></thead>
+      <tbody>
+      {% for a in attention %}{% set f = a.findings[0] %}
+        <tr><td><a href="{{ url_for('asset_detail', asset_id=a.asset.id) }}">{{ f.asset_tag }}</a></td><td>{{ f.department }}</td>
+          <td>{{ f.finding }}{% if a.findings|length > 1 %} <small class="muted">+{{ a.findings|length - 1 }} more</small>{% endif %}</td>
+          <td class="nowrap">{{ f.due_date or '' }}</td><td>{{ badge(a.priority) }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% if attention_count > attention|length %}<p><a href="{{ url_for('lifecycle') }}">View all findings →</a></p>{% endif %}
+    {% else %}<p class="muted">Nothing needs attention right now.</p>{% endif %}
+  </section>
+  <section class="card">
+    <h2>Projected annual replacement costs</h2>
+    {% include "_chart.html" %}
+    <p class="muted small">Based on each asset's lifecycle policy and a {{ (settings.annual_price_increase * 100)|round(1) }}% annual price increase. Overdue replacements are counted in {{ today.year }}.</p>
+  </section>
+</div>
+{% endif %}
+{% endblock %}
