@@ -48,19 +48,23 @@ def select_year(store: Storage, role: str, controls) -> str | None:
     # handoff, but a draft must never replace IT's choice with Finance's year.
     changed_role = state.get("year_role") != role
     previous = state.get("year_IT")
-    if changed_role or state.get("plan_year") not in choices:
+    selected = state.get("plan_year")
+    if changed_role or selected not in choices:
         nearest = str(min(years, key=lambda y: abs(y - current))) if years else new
         candidates = [state.get("year_" + role), nearest]
         if role == "Finance":
             candidates = [state.pop("handoff_year", None), state.get("year_Finance"),
                           *pending, previous, nearest]
-        state.plan_year = next(value for value in candidates if value in choices)
+        selected = next(value for value in candidates if value in choices)
     state.year_role = role
 
     def year_label(value):
         label = f"{value} · Current year" if value == str(current) else value
         return f"{label} · Awaiting cap" if value in pending else label
 
+    # Send the current label to the closed selectbox too. A submission or
+    # return changes “Awaiting cap” without changing the selected year.
+    state.plan_year = selected
     choice = controls.selectbox(
         "Plan year", list(choices), key="plan_year", format_func=year_label, width=248,
         on_change=guard_plan, args=("plan_year",),

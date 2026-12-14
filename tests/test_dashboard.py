@@ -97,6 +97,8 @@ class DashboardTests(unittest.TestCase):
         chart = json.loads(app.get("vega_lite_chart")[0].proto.spec)
         self.assertEqual(chart["mark"]["type"], "bar")
         self.assertEqual(chart["encoding"]["x"]["sort"], list(PRIORITIES))
+        self.assertEqual([item["field"] for item in chart["encoding"].get("tooltip", [])],
+                         ["Priority", "Records"])
         for level, count in zip(PRIORITIES, (3, 1, 0, 0, 1)):
             self.assertEqual(app.button(key="show_" + level).label, f"{level} · {count}")
         app.button(key="show_Critical").click().run()

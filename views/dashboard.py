@@ -35,8 +35,13 @@ def _priority_chart(counts, selected):
     st.vega_lite_chart(spec={
         "height": 125,
         "data": {"values": [{"Priority": p, "Records": counts[p]} for p in PRIORITIES]},
-        "mark": {"type": "bar", "cornerRadiusEnd": 4, "tooltip": True},
+        "mark": {"type": "bar", "cornerRadiusEnd": 4},
         "encoding": {
+            # Vega-Lite adds a sort index to each row for the custom priority order.
+            "tooltip": [
+                {"field": "Priority", "type": "nominal"},
+                {"field": "Records", "type": "quantitative", "format": ",d"},
+            ],
             "x": {"field": "Priority", "type": "nominal", "sort": list(PRIORITIES),
                   "axis": {"title": None, "labelAngle": 0}},
             "y": {"field": "Records", "type": "quantitative",

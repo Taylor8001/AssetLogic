@@ -53,6 +53,34 @@ class PlanYearTests(unittest.TestCase):
         page.number_input(key="new_plan_year").set_value(year).run()
         self.assertFalse(page.exception)
 
+    def test_selected_year_label_updates_on_submit_return_and_refresh(self):
+        """Check what Streamlit sends to the browser even when the year ID stays the same."""
+        self.store.submit_plan(self.store.create_plan(2028))
+        it = self.open()
+        self.select(it, 2027)
+        label = "2027 · Current year" if date.today().year == 2027 else "2027"
+
+        def check_label(page, expected):
+            self.assertFalse(page.exception)
+            year = page.selectbox(key="plan_year")
+            self.assertEqual(year.value, "2027")
+            self.assertTrue(any(option.startswith("2028") and "Awaiting cap" in option
+                                for option in year.options))
+            # A new options list alone leaves the old text in the closed selectbox.
+            self.assertTrue(year.proto.set_value)
+            self.assertEqual(year.proto.raw_value, expected)
+
+        it.button(key="submit").click().run()
+        check_label(it, label + " · Awaiting cap")
+        finance = self.open(finance=True)
+        self.select(finance, 2027)
+        finance.text_input[0].set_value("2500")
+        finance.button(key="return_cap").click().run()
+        check_label(finance, label)
+        it.button(key="refresh").click().run()
+        check_label(it, label)
+        self.assertEqual(self.store.awaiting_cap(), (2028,))
+
     def test_future_draft_and_independent_finance_round_trip(self):
         it, finance = self.open(), self.open(True)
         self.new(it, 2028)

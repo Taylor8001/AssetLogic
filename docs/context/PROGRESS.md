@@ -1,67 +1,57 @@
 # AssetLogic | Taylor's development handoff
 
-**December 14, 2026 · Independent build on `main` · Due December 15 at 9:30 a.m. Central**
+**December 14, 2026 · Independent candidate · Due December 15 at 9:30 a.m. Central**
 
-P0–P5 workflows are implemented, including equipment planning and year selection. [Prompt 18](#2026-12-14--taylors-build--prompt-18-verification) passed T1–T6, year switching, equipment planning and SQLite recovery. All 108 tests passed after the [Finance revision change](#2026-12-14--taylors-build--finance-revisions). Older log entries use the previous numbering.
+**P0–P5 implemented.** Taylor’s checkout is on `main` at `0839a0d` with local changes. The [T7 display fixes](#2026-12-14--taylors-build--t7-display-fixes) and their tests are in the working tree. **109 tests passed** in 33.625 seconds on disposable data. T1–T6 passed automated checks. Taylor verified the handoff, downloads and offline restart in stages. A complete offline run is still open.
 
-### Working agreements and checkout
+Taylor uses GPT/Codex for implementation and Claude Code for polish. Both partners build the full application independently. Follow [AGENTS.md](../../AGENTS.md) and [REQUIREMENTS.md](REQUIREMENTS.md). Taylor handles Git and selects each task. Check `git status -sb` before resuming and preserve local edits.
 
-- Taylor uses GPT/Codex for all of P0–P5 and Claude Code to polish this same build. Both follow [AGENTS.md](../../AGENTS.md).
-- Each partner builds the complete application in a separate repository. Taylor plans to put the partner's project files on a new branch and open both builds in separate Git worktrees in one workspace. Compare them with equivalent inputs and isolated databases. Choose a base together and selectively integrate features for P6.
-- Taylor supplies prompts individually and handles all Git operations. Check assumptions against this checkout, [REQUIREMENTS.md](REQUIREMENTS.md) and Taylor's corrections. Check `git status -sb` and preserve local work.
+### Run and verify on Windows
 
-### Next checks
-
-Next is [prompt 19](../prompts/DEVELOPMENT_PROMPTS.md#19-rehearse-on-one-computer), the manual offline T7 rehearsal. Use one computer, one browser and one disposable database. Switch **Demo role** from IT to Finance, back to IT, then Finance for CSV. The [course scope](../reference/AssetLogic_Capstone_Scope.pdf) includes SQLite backup and restore alongside equipment CSV and Finance reports. Skip the archived 18B CSV proposal and network features.
-
-### Implemented workflows and results
-
-| Area | What works on this build |
-| --- | --- |
-| P0 | Shared fixture, dated IT submission, Finance cap and optional reason. Separate local sessions recovered the same revision and $2,500 cap after a host restart. Stale returns failed. |
-| P1 | [Equipment](../../views/equipment.py) entry, edits, retirement, history and [shared dated reviews](../../views/reviews.py). T3 rejected invalid batches without writes. T6 passed leap-day, deferral and coverage boundaries. |
-| P2 | [Subscription](../../views/subscription.py) renewal, reduction and cancellation. T4 verified $3,000 annual savings from effective renewal. [Requests](../../views/purchase.py) support hold, approval, decline and explicit acquisition. T1 issued two cameras and one service. Repeating the save kept the increase at $920. |
-| P3 | IT opens on the [queue](../../views/dashboard.py). Counts, chart, search, filters, empty results and navigation passed. After another session edited SW-1, Critical fell from 3 to 2 and High rose from 0 to 1. Both reviews persisted. |
-| P4 | Both roles see history, comparisons and unresolved Critical work. Finance can [export the selected revision](../../plan_csv.py). T2 and T5 matched both screens, including the $500 balance and $700 upper gap at $2,500. |
-| P5 | [Demo history](../../sample_data/demo.py) spans six weeks, all five priorities and a prior Finance return. [Two restarts](../evidence/P5-demo-history.md) preserved an edited quote without duplicating records. |
-
-### Architecture and SQLite relationships
-
-[app.py](../../app.py) serves both roles from one Streamlit host. The selector is demo navigation only. Keep controls in session state and reload shared facts on Refresh. [Storage](../../storage.py) uses `data/assetlogic.sqlite3`, overridable by `ASSETLOGIC_DB_PATH` or an explicit path. Upgrade in place. `_seed_demo` runs only during fresh initialization unless `seed_demo=False`. [p0_store](../../tests/fixtures/p0.py) loads the isolated two-device fixture for tests. Use bound SQL, foreign keys, short transactions, deliberate writes and reload on `StaleRevisionError`.
-
-| Relationship | Interface and invariant |
-| --- | --- |
-| `items.item_id` → `item_history`, `reviews`, `plan_lines.source_id` | Globally unique IDs. `list_items()` defaults to active equipment. `add_item`, `save_item` and `retire_item` preserve dated JSON snapshots keyed by item and revision. |
-| `reviews` keyed by `review_id` | `review_panel` appends with `add_review`. Latest review date wins, then insertion order. Request decisions update status atomically with the review. |
-| `subscription_terms` and `purchase_requests` → `item_history(item_id, revision)` | `save_subscription` and `save_request` version details. `get_subscription` and `get_request` accept an item revision. |
-| `acquisition_links(request_id, position)` → unique `result_id` | Both IDs reference items. `acquire_request` checks approval and revision before issuing all records and links atomically. Use `acquired_items` and `source_request_id` to navigate. |
-| `plan_revisions(plan_id, revision)` → `plan_lines(plan_id, revision, position)` | The existing SQLite `revision` column is the snapshot ID. `get_plan(plan_id, snapshot_id=None)` reads the latest or a specific snapshot. [PlanRevision](../../planning.py) exposes `snapshot_id` separately from `revision`, the cumulative count of returned caps for the year. Each expense has one source and at most one line per year per snapshot. |
-
-[Backup & restore](../../README.md#backup-and-restore) uses `Storage.create_backup`, `preview_backup` and `restore_backup`. [backup.py](../../backup.py) tags snapshots via SQLite `application_id`. The local `user_version` invalidates old forms after a restore. Recheck both file hashes and preserve row IDs when replacing records.
-
-### Rules to preserve
-
-- `Storage.queue_records` reads one snapshot. [build_queue](../../dashboard.py) sorts by IT priority then deadline, undated last. Unreviewed items remain separate. Use the earlier of the review deadline and an outstanding notice deadline. Keep billing and replacement dates independent. Queue flags reflect live prices even when a saved plan has a different quote.
-- [evaluate_lifecycle](../../lifecycle.py) keeps the [demo policy](../../README.md#lifecycle-dates), IT forecast override, warranty and support separate. Expiry never sets priority. [Equipment CSV](../../equipment_csv.py) previews add-only batches, rechecks IDs on confirmation and exports active inventory.
-- [Equipment planning](../../README.md#plan-equipment-replacements) uses `Storage.equipment_for_planning` and `plan_replacement`. Keep R1/L1 or assign `EQ:<item_id>`. Refreshing a quote or review preserves the schedule. Applying the forecast year is separate. Verify selected device revisions and latest review IDs under the save lock.
-- [Plan years](../../README.md#choose-a-year-or-start-a-plan) use `Storage.plan_years` and `create_plan`. One ID per year. IT can save drafts before submission. Finance skips draft revisions. Optional carry-forward reads the latest revision of the nearest prior year once, keeps future purchases and projects previously selected bills. Caps and edits stay local to each year.
-- [Subscription](../../subscriptions.py) applies confirmed seat counts by bill date. Use scheduled charges for `SUB:<id>`, keeping potential annual savings separate.
-- [PurchaseRequest](../../purchases.py) produces one `REQ:<id>` line per year. Count quantity × unit price once in the purchase year and one service fee per order per due period. Acquisition date replaces target date for new schedules. A linked `OrderSubscription` shares those bills. Never add its charges or issued asset prices again.
-- Fresh `PLAN-2027` starts at returned revision 1. `submit_plan` appends a dated submission and clears the cap. `return_cap(displayed, cap_cents, reason=None)` compares the full snapshot under the write lock. Only a successful return advances the revision. A cap never authorizes acquisition. `revise_expense` previews IT choices. Funding L1 counts it once in 2027 and clears the reserve and linked 2028 purchase. Keep unrelated bills in their due years. `save_revision` appends a correction while pending and retains the cap after a return. `select_revision` finds the preceding return for comparison.
-- [money.py](../../money.py) uses integer USD cents. `summarize_plan(lines, year, cap_cents=None)` includes Critical required within required, required within planned, and contingencies only in upper. Balance equals cap minus planned. Never sum gaps. Preserve known components, distinct unpriced sources and `incomplete_fields`. Zero is confirmed. A missing cap leaves comparisons unset.
-
-### Remaining work and verification
-
-- Review carried costs if the source plan changes after draft creation. Named-seat subscriptions currently allow one confirmed decision per item.
-- Keep T1 cameras for live entry and T2 limited to R1 and L1. T7 still needs a human check of offline startup, layout, switching roles, downloaded files and restart using the same temporary database.
-- P6 comparison, integration, final-build evidence, clean install, public link verification, memos and rehearsal remain open. Follow [CAPSTONE.md](CAPSTONE.md).
-
-Verified on Python 3.14.7, Streamlit 1.68.0 and SQLite 3.50.4. The [guide](../setup.md) suggests Python 3.12. After setup, double-click **Launch AssetLogic.bat** for everyday use. For T7, run it from the PowerShell window that sets the temporary database path. Tests use temporary databases.
+After [setup](../setup.md), run either command in PowerShell from the project root. Tested with Python 3.14.7, Streamlit 1.68.0 and SQLite 3.50.4. The guide suggests Python 3.12.
 
 ```powershell
-.\.venv\Scripts\python.exe -B -m unittest discover -s tests -v
+# Launch the app
 & '.\Launch AssetLogic.bat'
+
+# Run the automated suite in a separate terminal
+.\.venv\Scripts\python.exe -B -m unittest discover -s tests -v
 ```
+
+- **Everyday use.** The launcher uses `.venv` and opens localhost, usually port 8501. SQLite defaults to `data/assetlogic.sqlite3`. [Demo data](../../sample_data/demo.py) loads once on fresh initialization with five items, 11 reviews and a prior 2027 cap. Never reseed an existing file.
+- **Rehearsal.** Taylor used `ASSETLOGIC_DB_PATH` pointing to `%TEMP%\assetlogic-t7-44cfef70.sqlite3` and `STREAMLIT_SERVER_PORT=8507`. This was a temporary file. For a [fresh run](../setup.md#rehearse-on-one-computer), set a unique path once. Verify the printed path. After Ctrl+C, repeat only the launch command in the same terminal. Use **Demo role** in one browser on one computer. The selector provides no authentication.
+
+### Results and evidence
+
+[Prompt 18](#2026-12-14--taylors-build--prompt-18-verification) records inputs, expected results and actual outcomes for the automated cases. Keep T1 cameras for live entry in separate data. T2 uses only RTR-001/R1 and LAP-001/L1.
+
+| Check | Observed outcome |
+| --- | --- |
+| [T1 · Purchases](../evidence/T1-purchases.md) | Two $400 cameras and one $120 annual service added $920. Only acquisition issued the cameras. Repeating the save added nothing. |
+| [T2 · Planning](../evidence/T2-T5-calculations.md) | At a $2,500 cap, $2,000 planned left $500. The $3,200 upper total exceeded the cap by $700. Funding L1 at $3,200 removed the reserve and 2028 purchase exactly once. |
+| [T3 · Equipment CSV](../evidence/T3-equipment-csv.md) | An impossible date and duplicate ID each blocked the entire batch without writes. Corrected rows imported. Export distinguished blank from zero. |
+| [T4 · Licensing](../evidence/T4-subscriptions.md) | 18 of 50 seats active. Reducing to 25 at $120 saved $3,000 annually from effective renewal. Monthly billing and invalid counts passed. |
+| [T5 · Limits](../evidence/T2-T5-calculations.md) | Caps of $1,800 and $0 gave required gaps of $200 and $2,000. Blank stayed pending. Missing prices counted once per source and known costs stayed visible as incomplete. |
+| [T6 · Lifecycle](../evidence/T6-lifecycle.md) | A leap-day purchase gave a 2027-02-28 policy date. Deferring to 2028-06-01 preserved it. Independent warranty and support flags left IT priority unchanged. |
+| [T7 · One computer](#2026-12-14--taylors-build--t7-rehearsal) | Taylor returned $2,500 and deferred L1. Both downloaded CSVs matched their screens. Latest kept one 2028 laptop, $500 remaining and zero gaps. Offline restart recovered five unique queue records and three Finance history choices. [Stale saves](../../tests/test_app.py) failed safely in automation. |
+
+Automated checks also covered [queue navigation](../evidence/P3-priority-queue.md), [startup](../evidence/P5-demo-history.md), [equipment quotes](../../tests/test_equipment_plan.py), [independent plan years and exports](../../tests/test_plan_years.py) and [SQLite transfer, restart and undo](../../tests/test_backup.py). Earlier evidence predates the [revision numbering change](#2026-12-14--taylors-build--finance-revisions).
+
+### Code and data rules
+
+- [app.py](../../app.py) routes IT and Finance. [Navigation](../../views/navigation.py) guards unsaved plan changes. [Annual plan](../../views/annual_plan.py) handles year selection, history, previews and comparisons. Keep controls in session state and reload saved data on Refresh.
+- [Storage](../../storage.py) owns SQLite. Use parameterized SQL, short transactions and explicit saves. Reject stale edits with `StaleRevisionError`. Stable item IDs link `items`, `item_history`, dated [reviews](../../views/reviews.py) and expense sources. Latest review date wins, then insertion order. Subscription terms and requests follow item revisions. `acquisition_links` connects each issued record to its approved request.
+- [Planning](../../planning.py) defines `Item`, `Review`, `Expense` and `PlanRevision`. **Only a successful Finance return increments the revision for that year.** The SQLite `revision` joining `plan_revisions` to `plan_lines` is the internal `snapshot_id`. For PLAN-2027, returned snapshot 2 and revised snapshot 3 both display revision 2. Preserve prior submissions. IT corrections append snapshots. Finance checks the displayed submission under the write lock.
+- Both views and [plan CSV](../../plan_csv.py) use `summarize_plan` with integer cents. Critical required is part of required, which is part of planned. Add contingencies only to the upper total. Keep gaps separate. [Lifecycle](../../lifecycle.py) separates policy, IT dates and coverage. [Queue](../../dashboard.py) orders by IT priority then deadline. [Equipment CSV](../../equipment_csv.py) is add-only.
+- [Subscriptions](../../subscriptions.py) apply confirmed terms by billing date. [Purchases](../../purchases.py) charge once per order plus one service fee per due period. Issued equipment and linked services must never duplicate those costs. A cap does not authorize acquisition.
+
+### Outstanding checks and limitations
+
+- **Human checks.** Rehearse the entire handoff through both downloads while disconnected, including a nonblank reason. Taylor left it blank in T7. Recheck the corrected year label and chart tooltip. Test File Explorer launch, layout on the presentation screen and restore with a disposable recovery copy. Human walkthroughs of T1–T6 remain separate from automation.
+- **Limits.** Carry-forward copies costs once. Review them if the source changes. Named-seat subscriptions allow one confirmed decision per item. [Backup and restore](../../backup.py) replaces the destination and creates a recovery copy in the adjacent `backups/` folder. Backups are unencrypted. There is no automatic merge or synchronization.
+- **Next when both candidates are ready.** Use [prompt 21](../prompts/DEVELOPMENT_PROMPTS.md#21-compare-both-worktrees). Taylor prepares a second branch and worktree for the partner’s files. Verify both paths, branches, commits and edits. Isolate environments, databases, ports and exports. Compare equivalent T1–T7 inputs before selecting a base.
+- **Worth comparing.** Prioritize reliable offline startup and data integrity. Compare queue navigation and review history, replacement forecasts, seat savings, acquisition links, revision clarity, stale-save handling, CSV reconciliation and recovery. Weigh usability, integration risk and how easily the team can explain the code.
+- **P6 and submission.** After integration, repeat T1–T7 on the final build, verify a clean install and signed-out public download, then prepare final evidence, memos, individual contribution notes and the presentation. See [CAPSTONE.md](CAPSTONE.md).
 
 ## Candidate log
 
@@ -186,8 +176,35 @@ Consolidated the context index into [AGENTS.md](../../AGENTS.md) and renamed the
 - **Manual launch before the offline check.** Taylor reported a successful launch. After a red button click, the screenshot showed IT → Equipment with RTR-001 selected and Router revision 1. Taylor found no obvious way back. The IT view selector includes Priority queue, but there is no dedicated Back button.
 - **Manual observation after the navigation update.** Taylor opened Finance and initially saw only Back to top and Download revision 1 CSV as obvious actions. Taylor then submitted the unchanged plan in IT and saw Finance become interactive. The plan ID, revision and cap are still unconfirmed.
 - **Navigation feedback.** Taylor found the link icons beside headings redundant when clicked in place and saw a use for Back to top on long pages or small screens.
+- **Manual Finance screenshot after the numbering change.** Taylor opened Finance from IT. Latest showed PLAN-2027 · Revision 1 · Submitted, awaiting a cap. RTR-001 was $2,000 required and planned. LAP-001 added a $1,200 contingency for $3,200 upper, with one $1,200 purchase in 2028. The cap form was visible.
+- **Manual Finance return.** Taylor’s screenshot showed PLAN-2027 revision 2 Returned, a $2,500 cap, $2,000 planned, $3,200 with contingencies, $500 remaining and a $700 upper gap. The overview listed revision 1 as the previous cap. No Finance reason was visible.
 - **Offline browser observations.** Pending Taylor’s report.
-- **Failures and gaps.** No preflight failures. Manual role switching, both CSV comparisons, restart and duplicate checks remain open.
+- **Manual Finance refresh.** Taylor’s screenshot after Refresh showed “2027” in Plan year, no requests awaiting a cap and PLAN-2027 revision 2 Returned. The $2,500 cap, $500 balance and $700 upper gap remained. No Finance reason was visible.
+- **Manual reason check.** Taylor confirmed leaving the optional Finance reason blank. Its absence was expected. A nonblank reason remains unverified in this manual run.
+- **Manual IT handoff.** Taylor’s IT screenshot matched Finance on PLAN-2027 revision 2 Returned, $2,500 cap, $2,000 planned, $3,200 with contingencies, $500 balance and $700 upper gap. Required and planned gaps were zero. L1 showed a $1,200 contingency in 2027 and one $1,200 planned purchase in 2028.
+- **Manual IT preview.** Taylor selected Defer for LAP-001 · L1 with purchase year 2028. RTR-001 stayed on Keep schedule and all three optional items remained unchecked. The unsaved preview showed $2,000 required, planned and with contingencies, $500 remaining and all gaps at zero.
+- **Manual saved IT update.** The comparison against Original · Revision 2 showed only the $1,200 L1 contingency removed from 2027. Planned costs remained $2,000 and the balance $500. With contingencies fell from $3,200 to $2,000 and the upper gap from $700 to $0. The current plan header and 2028 expense rows were outside the screenshot.
+- **Manual saved schedule.** Taylor’s screenshot showed only RTR-001 · R1 in 2027 ($2,000 required) and exactly one LAP-001 · L1 in 2028 ($1,200 planned). Both recurring amounts were $0. The 2027 laptop contingency appeared only in the original comparison.
+- **Manual comparison after switching views.** Taylor’s screenshot showed the same IT update against original revision 2. The upper total fell from $3,200 to $2,000, the upper gap fell from $700 to $0 and the balance remained $500. The schedule showed only R1 in 2027 and one L1 in 2028. The role, history selector and Finance overview were outside the screenshot.
+- **Manual Finance overview after deferral.** Taylor’s screenshot showed 2027 · Latest, PLAN-2027 revision 2 Revised, no pending requests and the retained $2,500 cap. Planned and upper totals were $2,000, with $500 remaining and all gaps at zero. The overview listed the IT update and Finance return under revision 2.
+- **Manual download, automated CSV check.** Taylor supplied `PLAN-2027-r2-revised-s3.csv` from Latest. Revision 2, snapshot 3 matched Finance. Independent decimal calculations verified all nine summary values using the $2,500 cap, $2,000 router in 2027 and one $1,200 laptop in 2028. Upper total $2,000, balance $500, no gaps, missing quotes or recurring charges.
+- **Manual returned history.** Taylor opened PLAN-2027 revision 2 Returned as read-only in both IT and Finance. The $2,500 cap, $2,000 planned, $3,200 upper total, $500 balance and $700 upper gap matched the original. L1 retained its $1,200 contingency in 2027 and a single $1,200 planned purchase in 2028. Taylor confirmed the first view was IT. The Finance screenshot showed Download plan CSV beside Revision 2 · Returned.
+- **Manual download, automated comparison.** Taylor supplied `PLAN-2027-r2-returned-s2.csv`. Python CSV and Decimal checks passed for both revision 2 exports against their screens. Only the returned snapshot included the $1,200 L1 contingency in 2027 ($3,200 upper total, $700 upper gap). The 2027 router and single 2028 laptop rows matched across snapshots. Both retained the $2,500 cap and $500 balance.
+- **Manual before restart.** Taylor’s unfiltered IT queue showed 5 of 5 records and 0 unreviewed. Critical RTR-001, Severe SW-001, High LIC-210, Medium LAP-001 and Low TAB-008 each appeared once. The Medium chart tooltip also exposed an internal `_Priority_sort_index` field.
+- **Manual restart evidence.** After stopping Streamlit, PowerShell still showed `assetlogic-t7-44cfef70.sqlite3`. Taylor’s 10:36 screenshots on 127.0.0.1:8507 showed the Windows offline icon, the same five IT queue IDs once each and 0 unreviewed. Finance showed three 2027 history choices and PLAN-2027 revision 2 Revised with a $2,500 cap, $2,000 planned and upper, $500 left and zero gaps. The comparison retained the original $3,200 upper and $700 gap. Only the 2027 L1 reserve was removed. One $2,000 router in 2027 and one $1,200 laptop in 2028 remained.
+- **Manual offline launch confirmed.** Taylor confirmed Ethernet was unplugged and Wi-Fi was off when relaunching AssetLogic with the batch file.
+- **Manual Finance history after restart.** The 10:39 screenshot showed a connected network icon and read-only PLAN-2027 revision 2 Returned. The original $1,200 L1 reserve remained alongside the $2,000 router. The $2,500 cap, $3,200 upper total, $500 balance and $700 upper gap matched the pre-restart view.
+- **Manual IT after restart.** At 10:43, IT → 2027 → Latest showed PLAN-2027 revision 2 Revised with the same IT and Finance timestamps. The $2,500 cap, $2,000 required, planned and upper totals, $500 balance and zero gaps matched Finance. The comparison retained the original $3,200 upper total.
+- **Failures and gaps.** Immediately after the return, Plan year still displayed “2027 · Awaiting cap” while Finance overview showed no pending requests. Manual Refresh cleared the stale label. The restart and recovery checks passed. The screenshots establish offline operation during restart and initial recovery only. The full handoff and CSV downloads while disconnected remain unverified. Taylor left the optional reason blank, so this run did not verify a nonblank reason.
+
+#### T7 offline restart checklist
+
+1. Keep this file open locally. Confirm the original launch terminal shows the temporary database ending in `assetlogic-t7-44cfef70.sqlite3` and port 8507. If either differs, pause. When ready, disconnect from the internet yourself.
+2. Close only the AssetLogic tab. Press Ctrl+C in the launch terminal and confirm if asked. Keep that PowerShell window open.
+3. In that window, run `$env:ASSETLOGIC_DB_PATH`. If blank or different, stop. Otherwise run only `& '.\Launch AssetLogic.bat'`. Check the same path and http://127.0.0.1:8507. Do not generate a new filename.
+4. In IT, compare the queue with the five IDs above. Open Annual plan → 2027 → Latest and refresh. Expect revision 2 Revised, $2,500 cap, $2,000 planned and with contingencies, $500 left, no gaps. Check one 2027 router and one $1,200 laptop in 2028.
+5. Switch to Finance and refresh. Check the same Latest figures and three history entries in the overview. Select Revision 2 · Returned and verify the original $1,200 laptop reserve, $3,200 upper total and $700 upper gap. No new submission is needed.
+6. Save screenshots or note differences. Reconnect and report what worked, what failed and anything skipped.
 
 ### 2026-12-14 | Taylor's build | Python documentation
 
@@ -223,6 +240,12 @@ Added [Launch AssetLogic.bat](../../Launch%20AssetLogic.bat) and updated the REA
 - **Automated Edge.** Typing 33 in View history left Latest selected. A stale $2,500 offer showed the upper gap falling from $700 to $0 and required a fresh decision. On a separate fresh T7 run, submission stayed at revision 1. Returning $2,500 advanced it to 2. Both downloaded CSVs kept revision 2, with upper totals of $3,200 returned and $2,000 after deferral, each with one 2028 laptop. Restart preserved all rows and both views.
 - **Manual.** Taylor’s offline T7 remains pending. Follow the updated [prompt 19](../prompts/DEVELOPMENT_PROMPTS.md#19-rehearse-on-one-computer) on the same temporary database.
 
+### 2026-12-14 | Taylor's build | T7 display fixes
+
+- **Automated browser.** Headless Edge reproduced the stale Plan year label on IT submission and Finance return. After the fix, 2027 showed “Awaiting cap” immediately on submission and dropped it on the $2,500 return without Refresh. Hovering over Critical showed only Priority and Records. The internal sort index was gone.
+- **Regression checks.** [Year selector](../../tests/test_plan_years.py) and [chart](../../tests/test_dashboard.py) checks failed before the fixes and passed afterward. All 109 tests passed in 33.625s on disposable data. Type checks passed for all four edited Python files. The local Streamlit API confirmed the 2028 request stayed pending during the 2027 return, year switching worked and IT saw the nonblank Finance reason.
+- **Manual status.** Taylor’s rehearsal above predates these fixes. No additional manual or disconnected run was claimed.
+
 ## Integration decisions
 
 At comparison time, record each worktree's folder, branch, commit and local changes. Include the partner's original repository revision if known. Record the chosen base, reasons and integration target here when selected. On resume, verify these against `git worktree list` and each folder's status. Keep candidate evidence separate from release results.
@@ -251,7 +274,7 @@ The December 13 suite passed 93 tests in 25.291s, including six backup checks. S
 | P4 equipment planning | Register, revisions and history passed with temporary databases and Streamlit AppTest | [Equipment plan checks](../../tests/test_equipment_plan.py) | Acquisition-year purchases stayed on their original order |
 | P4 annual plans | 2028 cap and export remained separate from 2027 in simulated sessions | [Plan year tests](../../tests/test_plan_years.py) | Deferred kiosk retained its $450 cost when the draft editor opened |
 | SQLite transfer | Automated restore, independent edit, restart and undo passed | [Backup tests](../../tests/test_backup.py) | Manual browser download and restore pending |
-| T7 local handoff | Simulated role switch, revision, CSV comparison and stale saves passed | [Local checks](../evidence/P0-round-trip.md#one-computer-rehearsal) | Manual offline workflow and restart pending |
+| T7 local handoff | Role switch, revision, CSV comparison, stale saves and offline restart passed | [Rehearsal evidence](#2026-12-14--taylors-build--t7-rehearsal) | Full handoff and export while disconnected remain unverified |
 | P6 public link and fresh install | Pending | | |
 
 Use a fresh copy of the verification table for the integrated release. Preserve earlier results under their candidate names.
