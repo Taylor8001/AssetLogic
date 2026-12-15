@@ -1,19 +1,23 @@
 """Follow T1 purchase decisions and plan snapshots through acquisition."""
 
+import csv
 import os
 import sqlite3
 import unittest
 from contextlib import closing
 from dataclasses import replace
 from datetime import date
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from streamlit.testing.v1 import AppTest
 
-from planning import Item, Review, summarize_plan
+from plan_csv import export_plan_csv
+from planning import Item, Review, revise_expense, summarize_plan
 from purchases import OrderSubscription, PurchaseRequest
+from sample_data.p0 import p0_fixture
 from storage import StaleRevisionError, Storage
 
 
@@ -44,6 +48,24 @@ class PurchaseRules(unittest.TestCase):
         unknown = replace(CAMERAS, unit_price_cents=None).expense(2027, REVIEW)
         summary = summarize_plan([unknown], 2027)
         self.assertEqual((summary.planned_cents, summary.unpriced_count), (12_000, 1))
+
+    def test_refresh_keeps_reserve_and_future_purchase_linked(self):
+        order = replace(CAMERAS, billing_frequency="None", service_fee_cents=0)
+        plan = replace(p0_fixture()[2], lines=(order.expense(2027, REVIEW),))
+        reserved = revise_expense(plan, "REQ:CAM-1", "reserve", 2029)
+        changed = replace(order, unit_price_cents=None)
+        update = changed.refresh_purchase(reserved, replace(REVIEW, priority="Critical"))
+        self.assertEqual([(line.year, line.bucket, line.one_time_cents, line.priority)
+                          for line in update.lines],
+                         [(2027, "contingency", None, "Critical"), (2029, "planned", None, "Critical")])
+        deferred = revise_expense(update, "REQ:CAM-1", "defer", 2029)
+        priced = order.refresh_purchase(deferred, REVIEW)
+        self.assertEqual([(line.year, line.one_time_cents) for line in priced.lines], [(2029, 80_000)])
+        with_fee = CAMERAS.refresh_purchase(priced, REVIEW)
+        self.assertEqual(sum(line.recurring_cents for line in with_fee.lines), 12_000)
+        self.assertEqual(order.refresh_purchase(with_fee, REVIEW), priced)
+        required = revise_expense(with_fee, "REQ:CAM-1", "required")
+        self.assertEqual(required.lines, (replace(CAMERAS.expense(2027, REVIEW), bucket="required"),))
 
     def test_invalid_details(self):
         for changes in (dict(quantity=0), dict(quantity=1.5), dict(quantity=-1),
@@ -131,6 +153,78 @@ class PurchaseWorkflow(unittest.TestCase):
         app.button(key="refresh").click().run()
         self.assertFalse(app.exception)
         self.assertEqual(app.metric[1].value, "$2,920.00")
+
+    def deferred_cameras(self):
+        """Defer the order, then raise both prices and the technical priority."""
+        item = self.store.add_item(Item("CAM-1", "Cameras", department="IT", record_type="request"))
+        item = self.store.save_request(item, CAMERAS)
+        self.store.add_review(REVIEW)
+        app = self.open_app()
+        app.toggle(key="revise_1").set_value(True).run()
+        self.camera_choices(app)[0].check().run()
+        app.selectbox(key="decision_1_REQ:CAM-1").select("Defer").run()
+        app.button(key="save_revision").click().run()
+        saved = self.store.get_plan("PLAN-2027")
+        self.assertEqual([(line.year, line.one_time_cents, line.recurring_cents)
+                          for line in saved.lines if line.source_id == "CAM-1"],
+                         [(2027, 0, 12_000), (2028, 80_000, 0)])
+        self.store.save_request(item, replace(CAMERAS, unit_price_cents=70_000, service_fee_cents=20_000))
+        self.store.add_review(replace(REVIEW, review_id="critical", priority="Critical", reason="New need"))
+        app.toggle(key="revise_2").set_value(True).run()
+        return app, saved
+
+    def test_update_deferred_quote_and_review_preserves_service_and_history(self):
+        app, saved = self.deferred_cameras()
+        choice, = self.camera_choices(app)
+        self.assertIn("Update Cameras", choice.label)
+        self.assertTrue(app.button(key="save_revision").disabled)
+        choice.check().run()
+        self.assertEqual(app.metric[1].value, "$2,200.00")
+        app.button(key="save_revision").click().run()
+        reopened = Storage(self.path)
+        self.assertEqual(reopened.get_plan(saved.plan_id, saved.snapshot_id), saved)
+        updated = reopened.get_plan(saved.plan_id)
+        self.assertEqual([(line.year, line.one_time_cents, line.recurring_cents, line.priority, line.reason)
+                          for line in updated.lines if line.source_id == "CAM-1"],
+                         [(2027, 0, 20_000, "Critical", "New need"),
+                          (2028, 140_000, 0, "Critical", "New need")])
+        app.toggle(key="revise_3").set_value(True).run()
+        self.assertFalse(self.camera_choices(app))
+        self.assertTrue(app.button(key="save_revision").disabled)
+
+    def test_fund_deferred_order_directly_uses_current_terms_once(self):
+        app, saved = self.deferred_cameras()
+        app.selectbox(key="decision_2_REQ:CAM-1").select("Fund as planned").run()
+        self.assertEqual(app.metric[1].value, "$3,600.00")
+        app.button(key="save_revision").click().run()
+        app.segmented_control(key="demo_role").set_value("Finance").run()
+        self.assertEqual(app.metric[1].value, "$3,600.00")
+        plan = Storage(self.path).get_plan(saved.plan_id)
+        rows = csv.DictReader(StringIO(export_plan_csv(plan).decode()))
+        line, = [row for row in rows if row["source_id"] == "CAM-1"]
+        self.assertEqual((line["year"], line["one_time_usd"], line["recurring_usd"],
+                          line["priority"], line["reason"]),
+                         ("2027", "1400.00", "200.00", "Critical", "New need"))
+        self.assertEqual(self.store.get_plan(saved.plan_id, saved.snapshot_id), saved)
+
+    def test_stale_price_and_review_only_change_each_block_save(self):
+        item = self.store.add_item(Item("CAM-1", "Cameras", department="IT", record_type="request"))
+        item = self.store.save_request(item, CAMERAS)
+        self.store.add_review(REVIEW)
+        original = self.store.get_plan("PLAN-2027")
+        app = self.open_app()
+        app.toggle(key="revise_1").set_value(True).run()
+        other = Storage(self.path)
+        for change in ("price", "review"):
+            self.camera_choices(app)[0].check().run()
+            if change == "price":
+                item = other.save_request(item, replace(CAMERAS, unit_price_cents=70_000))
+            else:
+                other.add_review(replace(REVIEW, review_id="later", priority="Critical"))
+                self.assertEqual(other.get_item(item.item_id).revision, item.revision)
+            app.button(key="save_revision").click().run()
+            self.assertTrue(any("Nothing was saved" in msg.value for msg in app.warning))
+            self.assertEqual(self.store.get_plan(original.plan_id), original)
 
     def test_t1_cap_and_approval_do_not_acquire(self):
         it = self.open_app()

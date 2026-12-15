@@ -321,6 +321,7 @@ class PlanYearTests(unittest.TestCase):
         old_path.write_bytes(self.store.create_backup())
         with closing(sqlite3.connect(old_path)) as db, db:
             db.execute("ALTER TABLE plan_revisions DROP COLUMN carry_baseline")
+            db.execute("ALTER TABLE plan_lines DROP COLUMN partial_recurring")
         upload = old_path.read_bytes()
         self.store.restore_backup(upload, self.store.preview_backup(upload))
         for store in (self.store, Storage(old_path)):

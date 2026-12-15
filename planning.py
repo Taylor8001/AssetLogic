@@ -131,6 +131,18 @@ class Expense:
     reason: str
     one_time_cents: int | None
     recurring_cents: int | None
+    # A year can include both priced bills and bills awaiting a quote.
+    # Keep the known subtotal (even zero) separate from an entirely unknown year.
+    partial_recurring: bool = False
+
+    @property
+    def recurring_unknown(self) -> bool:
+        """Report any outstanding bill, including one within a known subtotal."""
+        return self.recurring_cents is None or self.partial_recurring
+
+    @property
+    def missing_quote(self) -> bool:
+        return self.one_time_cents is None or self.recurring_unknown
 
     @property
     def has_purchase(self) -> bool:
@@ -270,7 +282,10 @@ def revise_expense(
 
         bucket = "planned" if moving_out else action
         billing = linked.get(target)
-        reclassifying = current and current.has_purchase and target == plan.year
+        # A request's service and purchase share one classification when IT
+        # brings the order back into this year, even after an earlier deferral.
+        order = expense_id == f"REQ:{purchase.source_id}"
+        reclassifying = current and target == plan.year and (current.has_purchase or order)
         if billing and not reclassifying and billing.bucket != bucket:
             raise ValueError("This year already has a recurring charge in another category.")
         linked[target] = replace(purchase, year=target, bucket=bucket,
@@ -387,11 +402,11 @@ def summarize_plan(
             known += amount
         totals[line.bucket] += known
         # Several expense IDs may rely on the same item's missing quote.
-        if None in amounts:
+        if line.missing_quote:
             unpriced[line.bucket].add(line.source_id)
         if line.bucket == "required" and line.priority == "Critical":
             critical_required += known
-            if None in amounts:
+            if line.missing_quote:
                 unpriced_critical.add(line.source_id)
 
     required = totals["required"]
@@ -433,7 +448,7 @@ def unresolved_critical(plan: PlanRevision, summary: PlanSummary) -> tuple[str, 
             if line.has_purchase:
                 issues.append(f"{label} is deferred to {line.year}.")
             continue
-        if None in (line.one_time_cents, line.recurring_cents):
+        if line.missing_quote:
             issues.append(f"{label} has a pending quote.")
         if line.bucket == "contingency":
             issues.append(f"{label} is only reserved in {plan.year}.")

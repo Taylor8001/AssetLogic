@@ -93,14 +93,15 @@ def open_backup(content):
 
 
 def _restore_columns(db, fields):
-    """Allow older backups to omit the two nullable additions.
+    """Allow older backups to omit fields added with safe defaults.
 
-    Omitting those fields from INSERT gives legacy records a NULL value.
+    The destination supplies NULL for optional fields and zero for partial billing.
     All other names and types must still match.
     """
     expected = _columns(db)
     for table, column in (("items", ("lifespan_years", "INTEGER")),
-                          ("plan_revisions", ("carry_baseline", "TEXT"))):
+                          ("plan_revisions", ("carry_baseline", "TEXT")),
+                          ("plan_lines", ("partial_recurring", "INTEGER"))):
         if column not in fields[table] and column in expected[table]:
             expected[table].remove(column)
     if fields != expected:

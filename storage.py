@@ -51,6 +51,7 @@ _SCHEMA = (
             CHECK (bucket IN ('required', 'planned', 'contingency')),
         priority TEXT NOT NULL, reason TEXT NOT NULL,
         one_time_cents INTEGER, recurring_cents INTEGER,
+        partial_recurring INTEGER NOT NULL DEFAULT 0 CHECK (partial_recurring IN (0, 1)),
         PRIMARY KEY (plan_id, revision, position),
         UNIQUE (plan_id, revision, expense_id, year),
         FOREIGN KEY (plan_id, revision) REFERENCES plan_revisions
@@ -303,12 +304,12 @@ def _insert_plan(db, plan, carry_baseline=None):
         (plan.plan_id, plan.year, plan.snapshot_id, plan.state, plan.cap_cents,
          plan.submitted_at, plan.cap_reason, plan.returned_at, carry_baseline),
     )
-    # The final eight columns follow Expense's field order via astuple below.
+    # The expense columns follow the field order used by astuple below.
     db.executemany(
         """INSERT INTO plan_lines
            (plan_id, revision, position, source_id, expense_id, year, bucket,
-            priority, reason, one_time_cents, recurring_cents)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            priority, reason, one_time_cents, recurring_cents, partial_recurring)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         ((plan.plan_id, plan.snapshot_id, i, *astuple(line))
          for i, line in enumerate(plan.lines)),
     )
@@ -317,11 +318,11 @@ def _insert_plan(db, plan, carry_baseline=None):
 def _plan_lines(db, plan_id, snapshot_id):
     rows = db.execute(
         """SELECT source_id, expense_id, year, bucket, priority, reason,
-                  one_time_cents, recurring_cents
+                  one_time_cents, recurring_cents, partial_recurring
            FROM plan_lines WHERE plan_id = ? AND revision = ? ORDER BY position""",
         (plan_id, snapshot_id),
     )
-    return tuple(Expense(*line) for line in rows)
+    return tuple(Expense(*line[:-1], partial_recurring=bool(line[-1])) for line in rows)
 
 
 def _load_snapshot(db, row) -> PlanRevision:
@@ -371,8 +372,9 @@ def _carry_forward(db, year, source):
             if terms:
                 if not terms.bills(year):
                     continue
+                recurring, partial = terms.scheduled_cost(year)
                 remaining[year] = replace(prior, year=year, one_time_cents=0,
-                                          recurring_cents=terms.scheduled_cents(year))
+                                          recurring_cents=recurring, partial_recurring=partial)
         elif expense_id == f"REQ:{item.item_id}":
             order = _request(db, item.item_id, item.revision)
             if order and item.lifecycle_status == "Acquired":
@@ -440,7 +442,8 @@ def _carry_review(db, plan):
     if aliases:
         incoming = tuple(replace(line, expense_id=aliases[line.expense_id])
                          if line.expense_id in aliases else line for line in incoming)
-    return CarryForward(*source, baseline, incoming)
+    source_id, source_year, snapshot_id = source
+    return CarryForward(source_id, source_year, snapshot_id, baseline, incoming)
 
 
 def _seed_demo(db):
@@ -491,6 +494,10 @@ class Storage:
                     db.execute("ALTER TABLE plan_revisions ADD COLUMN returned_at TEXT")
                 if "carry_baseline" not in columns:
                     db.execute("ALTER TABLE plan_revisions ADD COLUMN carry_baseline TEXT")
+                if "partial_recurring" not in {r[1] for r in db.execute("PRAGMA table_info(plan_lines)")}:
+                    # Older snapshots used NULL for an unknown year. Never reprice history.
+                    db.execute("ALTER TABLE plan_lines ADD COLUMN partial_recurring "
+                               "INTEGER NOT NULL DEFAULT 0 CHECK (partial_recurring IN (0, 1))")
                 if "item_history" not in tables:
                     _initialize_equipment(db)
                 else:
@@ -927,12 +934,14 @@ class Storage:
             ))
 
     def save_revision(self, preview: PlanRevision, *, carry: CarryForward | None = None,
+                      expected_sources: dict[str, tuple[int, str]] | None = None,
                       expected_equipment: dict[str, tuple[int, str]] | None = None) -> PlanRevision:
         """Append a draft, a corrected submission or an update under the returned cap.
 
         The preview must keep the latest snapshot's metadata. When provided,
-        expected_equipment maps each device ID to its displayed item revision
-        and review ID so a concurrent change invalidates the preview.
+        expected_sources maps each register ID to its displayed item revision
+        and latest review ID. Older equipment-only callers can still supply
+        expected_equipment.
         """
         draft = preview.state == "draft"
         if not preview.allows_changes:
@@ -948,7 +957,7 @@ class Storage:
             submitted_at=None if draft else datetime.now(UTC).isoformat(timespec="seconds"),
         )
         # Check again under the write lock in case Finance has just answered.
-        self.save_plan(snapshot, expected_equipment=expected_equipment,
+        self.save_plan(snapshot, expected_sources=expected_sources, expected_equipment=expected_equipment,
                        expected_state=parent.state, carry=carry)
         return snapshot
 
@@ -965,6 +974,7 @@ class Storage:
         return snapshot
 
     def save_plan(self, plan: PlanRevision, *, carry: CarryForward | None = None,
+                  expected_sources: dict[str, tuple[int, str]] | None = None,
                   expected_equipment: dict[str, tuple[int, str]] | None = None,
                   expected_state: str | None = None) -> None:
         """Append the next snapshot. IT cannot assign a new Finance revision."""
@@ -994,9 +1004,12 @@ class Storage:
                 (plan.plan_id, plan.year, plan.year, plan.plan_id),
             ).fetchone():
                 raise StaleRevisionError("Each plan year has its own plan ID. Reload the plan.")
-            if expected_equipment:
+            # Adding an IT review alone need not advance the item's revision.
+            # Check both identifiers after obtaining the write lock.
+            versions = {**(expected_equipment or {}), **(expected_sources or {})}
+            if versions:
                 reviews = _latest_reviews(db)
-                for item_id, (revision, review_id) in expected_equipment.items():
+                for item_id, (revision, review_id) in versions.items():
                     item = _get_item(db, item_id)
                     review = reviews.get(item_id)
                     if (not item or item.lifecycle_status == "Retired" or item.revision != revision

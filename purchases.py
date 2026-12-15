@@ -1,10 +1,10 @@
 """New purchases and their order-wide service charges, independent of inventory."""
 
 from calendar import monthrange
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 
-from planning import Expense, Review, validate_date
+from planning import Expense, PlanRevision, Review, validate_date
 
 
 KINDS = ("Equipment", "Software", "Service")
@@ -73,8 +73,12 @@ class PurchaseRequest:
 
     def recurring_cents(self, year: int, acquired_on: str | None = None) -> int | None:
         """Sum fees due that year, returning zero for no bills or None for an unknown fee."""
-        costs = [cost for _, cost in self.bills(year, acquired_on)]
-        return None if None in costs else sum(costs)
+        total = 0
+        for _, cost in self.bills(year, acquired_on):
+            if cost is None:
+                return None
+            total += cost
+        return total
 
     def charges(self, year: int, acquired_on: str | None = None) -> tuple[int | None, int | None] | None:
         """Return (purchase cents, service cents) or None to omit the year's line.
@@ -100,6 +104,39 @@ class PurchaseRequest:
             return None
         return Expense(self.item_id, f"REQ:{self.item_id}", year, "planned", review.priority,
                        review.reason, *amounts)
+
+    def refresh_purchase(self, plan: PlanRevision, review: Review) -> PlanRevision:
+        """Refresh a scheduled purchase and its review without resetting IT's timing.
+
+        A deferred order may have only a service bill in the plan year, or
+        no line at all. A future purchase by itself does not add a second bill.
+        """
+        if review.item_id != self.item_id:
+            raise ValueError("Use the IT review for this request.")
+        expense_id = f"REQ:{self.item_id}"
+        current_fee = self.recurring_cents(plan.year)
+        has_current = False
+        updated = []
+        for line in plan.lines:
+            if line.expense_id != expense_id or line.year < plan.year:
+                updated.append(line)
+                continue
+            fee = line.recurring_cents
+            if line.year == plan.year:
+                has_current = True
+                fee = current_fee
+                if line.bucket == "contingency" and fee != 0:
+                    raise ValueError("Choose Defer or fund the purchase before adding its service fee.")
+            elif fee != 0:
+                fee = self.recurring_cents(line.year)
+            if line.has_purchase or fee != 0:
+                updated.append(replace(line, priority=review.priority, reason=review.reason,
+                                       one_time_cents=self.one_time_cents if line.has_purchase else 0,
+                                       recurring_cents=fee))
+        if not has_current and current_fee != 0:
+            updated.append(Expense(self.item_id, expense_id, plan.year, "planned",
+                                   review.priority, review.reason, 0, current_fee))
+        return replace(plan, lines=tuple(updated))
 
 
 @dataclass(frozen=True)

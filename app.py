@@ -240,7 +240,7 @@ def plan_details(store: Storage, plan: PlanRevision, original: PlanRevision, lat
     if not editing and carry and any(carry.changes(plan.lines)):
         st.info(f"Costs carried from {carry.source_year} have changed. "
                 f"Open {edit_label} to review them. Your saved figures are unchanged.")
-    # Rebuild the preview on each rerun. Bind its lines and equipment versions
+    # Rebuild the preview on each rerun. Bind its lines and register versions
     # to the save button so IT saves exactly what was displayed.
     preview = plan
     versions = {}

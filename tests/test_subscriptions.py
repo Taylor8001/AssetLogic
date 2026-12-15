@@ -1,18 +1,21 @@
 """T4 named-seat review, billing and handoff through the shared plan contract."""
 
+import csv
 import os
 import sqlite3
 import unittest
 from contextlib import closing
 from dataclasses import replace
 from datetime import date
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from streamlit.testing.v1 import AppTest
 
-from planning import Item, Review, summarize_plan
+from plan_csv import export_plan_csv
+from planning import Item, Review, summarize_plan, unresolved_critical
 from storage import StaleRevisionError, Storage
 from subscriptions import Subscription
 from tests.fixtures.p0 import p0_store
@@ -72,6 +75,15 @@ class SubscriptionRules(unittest.TestCase):
         self.assertEqual(monthly.scheduled_cents(2028), 0)
         self.assertIsNone(replace(T4, unit_price_cents=None).scheduled_cents(2027))
         self.assertEqual(replace(T4, unit_price_cents=0).scheduled_cents(2027), 0)
+
+    def test_partial_zero_is_distinct_from_all_unknown_or_free(self):
+        first = replace(T4, billing_period="Monthly", unit_price_cents=0, confirmed=True)
+        later = replace(first, action="Renew", purchased_seats=25, renewal_date="2027-10-01",
+                        effective_date="2027-10-01", unit_price_cents=None, history=(first,))
+        self.assertEqual(first.scheduled_cost(2027), (0, False))
+        self.assertEqual(later.scheduled_cost(2027), (0, True))
+        self.assertEqual(later.scheduled_cost(2028), (None, False))
+        self.assertFalse(later.expense(2027, REVIEW).has_purchase)
 
     def test_invalid_seats_and_dates(self):
         for changes in (dict(active_seats=51), dict(active_seats=-1), dict(purchased_seats=-1),
@@ -219,6 +231,78 @@ class SubscriptionWorkflow(unittest.TestCase):
         self.assertEqual(terms.scheduled_cents(2027), 6 * 50_000 + 2 * 25_000 + 22_000)
         self.assertEqual(terms.scheduled_cents(2028), 12 * 22_000)
         self.assertEqual(terms.seats_on(date(2027, 10, 1)), 0)
+
+    def test_partial_monthly_quote_survives_plan_finance_csv_and_restore(self):
+        monthly = replace(T4, billing_period="Monthly", unit_price_cents=1_000)
+        october = replace(monthly, action="Renew", purchased_seats=25, unit_price_cents=None,
+                          renewal_date="2027-10-01", effective_date="2027-10-01")
+        item = ITEM
+        for decision in (monthly, october):
+            proposed = self.store.save_subscription(item, decision)
+            item = self.store.save_subscription(proposed, replace(decision, confirmed=True))
+        self.store.add_review(replace(REVIEW, review_id="urgent", priority="Critical"))
+        app = self.open_page()
+        self.assertTrue(any("$3,750.00 (incomplete)" in t.value for t in app.text))
+        app.segmented_control(key="it_view").set_value("Annual plan").run()
+        app.toggle(key="revise_1").set_value(True).run()
+        app.checkbox[0].check().run()
+        expected = ["$5,750.00 (incomplete)"] * 2 + ["$6,950.00 (incomplete)"]
+        self.assertEqual([m.value for m in app.metric], expected)
+        app.button(key="save_revision").click().run()
+        app.segmented_control(key="demo_role").set_value("Finance").run()
+        self.assertEqual([m.value for m in app.metric], expected)
+        saved = Storage(self.path).get_plan("PLAN-2027")
+        summary = summarize_plan(saved.lines, saved.year, saved.cap_cents)
+        self.assertEqual((summary.unpriced_count, summary.unpriced_critical_required_count), (1, 1))
+        self.assertTrue(any("LIC-1" in issue and "pending quote" in issue
+                            for issue in unresolved_critical(saved, summary)))
+        rows = list(csv.DictReader(StringIO(export_plan_csv(saved).decode())))
+        line, = [row for row in rows if row["source_id"] == ITEM.item_id]
+        self.assertEqual((line["recurring_usd"], line["recurring_unknown"]), ("3750.00", "True"))
+        totals = {row["measure"]: row for row in rows if row["row_type"] == "summary"}
+        for key, value in (("planned", "5750.00"), ("upper", "6950.00"),
+                           ("balance", "-3250.00"), ("upper_gap", "4450.00")):
+            self.assertEqual((totals[key]["amount_usd"], totals[key]["status"]), (value, "incomplete"))
+        backup = self.store.create_backup()
+        other = Storage(self.path.with_name("restore.sqlite3"))
+        other.restore_backup(backup, other.preview_backup(backup))
+        self.assertEqual(other.get_plan(saved.plan_id), saved)
+        self.assertEqual(len(other.get_plan(saved.plan_id, 1).lines), 3)
+
+    def test_carry_recalculates_partial_bills_for_each_year(self):
+        monthly = replace(T4, billing_period="Monthly", unit_price_cents=1_000)
+        july = replace(monthly, action="Renew", purchased_seats=25, unit_price_cents=None,
+                       renewal_date="2028-07-01", effective_date="2028-07-01")
+        item = ITEM
+        for decision in (monthly, july):
+            proposed = self.store.save_subscription(item, decision)
+            item = self.store.save_subscription(proposed, replace(decision, confirmed=True))
+        terms = self.store.get_subscription(ITEM.item_id)
+        plan = self.store.get_plan("PLAN-2027")
+        self.store.save_revision(replace(plan, lines=(*plan.lines, terms.expense(2027, REVIEW))))
+        for year, amount, partial in ((2028, 150_000, True), (2029, None, False)):
+            draft = self.store.create_plan(year)
+            line, = [entry for entry in draft.lines if entry.source_id == ITEM.item_id]
+            self.assertEqual((line.recurring_cents, line.partial_recurring), (amount, partial))
+            self.assertEqual(summarize_plan(draft.lines, year).unpriced_count, 1)
+            self.assertFalse(list(self.store.carry_review(draft).changes(draft.lines)))
+
+    def test_confirmation_in_another_session_invalidates_preview(self):
+        item = self.store.save_subscription(ITEM, T4)
+        original = self.store.get_plan("PLAN-2027")
+        app = self.open_page()
+        app.segmented_control(key="it_view").set_value("Annual plan").run()
+        app.toggle(key="revise_1").set_value(True).run()
+        app.checkbox[0].check().run()
+        self.assertEqual(app.metric[1].value, "$8,000.00")
+        Storage(self.path).save_subscription(item, replace(T4, confirmed=True))
+        app.button(key="save_revision").click().run()
+        self.assertIn("Nothing was saved", app.warning[0].value)
+        self.assertEqual(self.store.get_plan(original.plan_id), original)
+        app.checkbox[0].check().run()
+        self.assertEqual(app.metric[1].value, "$5,000.00")
+        app.button(key="save_revision").click().run()
+        self.assertEqual(self.store.get_plan(original.plan_id).lines[-1].recurring_cents, 300_000)
 
     def test_plan_uses_bills_once_and_keeps_previous_revision(self):
         monthly = replace(T4, billing_period="Monthly", unit_price_cents=1_000)

@@ -58,7 +58,8 @@ class Subscription:
         if self.unit_price_cents is not None:
             if type(self.unit_price_cents) is not int or not 0 <= self.unit_price_cents < 2**63:
                 raise ValueError("Use a nonnegative price in whole cents within range.")
-            if self.annual_cost(self.purchased_seats) >= 2**63:
+            annual = self.annual_cost(self.purchased_seats)
+            if annual is not None and annual >= 2**63:
                 raise ValueError("Annual cost exceeds the supported range.")
 
     @property
@@ -96,7 +97,7 @@ class Subscription:
         """Annualize a fixed seat count in cents for comparing renewal options.
 
         Zero seats cost zero even when the unit price is unknown. Use
-        scheduled_cents for a year in which the seat count can change.
+        scheduled_cost for a year in which the seat count or rate can change.
         """
         if self.unit_price_cents is None:
             return None if seats else 0
@@ -145,10 +146,20 @@ class Subscription:
                     rows.append((due, seats, None if price is None else seats * price))
         return tuple(rows)
 
-    def scheduled_cents(self, year: int) -> int | None:
-        """Sum the year's bills in cents, returning None if a due bill is unpriced."""
+    def scheduled_cost(self, year: int) -> tuple[int | None, bool]:
+        """Return known cents and whether that subtotal covers only some bills.
+
+        No bills cost zero. A year with bills but no prices is entirely unknown.
+        """
         amounts = [amount for _, _, amount in self.bills(year)]
-        return None if None in amounts else sum(amounts)
+        known = [amount for amount in amounts if amount is not None]
+        if amounts and not known:
+            return None, False
+        return sum(known), len(known) < len(amounts)
+
+    def scheduled_cents(self, year: int) -> int | None:
+        """Return the known subtotal. Use scheduled_cost to check completeness."""
+        return self.scheduled_cost(year)[0]
 
     def expense(self, year: int, review: Review) -> Expense:
         """Build a required line using scheduled bills and the matching IT review.
@@ -158,4 +169,4 @@ class Subscription:
         if review.item_id != self.item_id:
             raise ValueError("Use the IT review for this subscription.")
         return Expense(self.item_id, f"SUB:{self.item_id}", year, "required", review.priority,
-                       review.reason, 0, self.scheduled_cents(year))
+                       review.reason, 0, *self.scheduled_cost(year))

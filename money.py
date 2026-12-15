@@ -3,12 +3,13 @@
 import re
 
 
-def dollars(cents: int | None) -> str:
+def dollars(cents: int | None, *, incomplete: bool = False) -> str:
     """Format signed USD cents for display, labeling a missing quote explicitly."""
     if cents is None:
         return "Quote pending"
     whole, fraction = divmod(abs(cents), 100)
-    return f"{'-' if cents < 0 else ''}${whole:,}.{fraction:02d}"
+    suffix = " (incomplete)" if incomplete else ""
+    return f"{'-' if cents < 0 else ''}${whole:,}.{fraction:02d}{suffix}"
 
 
 def parse_dollars(amount: str) -> int:

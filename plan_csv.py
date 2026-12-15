@@ -68,6 +68,6 @@ def export_plan_csv(plan: PlanRevision) -> bytes:
             expense_id=_text(line.expense_id), bucket=line.bucket, priority=line.priority,
             reason=_text(line.reason), one_time_usd=_usd(line.one_time_cents),
             recurring_usd=_usd(line.recurring_cents), one_time_unknown=line.one_time_cents is None,
-            recurring_unknown=line.recurring_cents is None,
+            recurring_unknown=line.recurring_unknown,
         ))
     return output.getvalue().encode("utf-8")

@@ -146,10 +146,16 @@ def select_revision(store: Storage, plan_id: str, role: str, controls):
     return plan, original, snapshot_id == latest
 
 
-def _include_registers(store: Storage, plan: PlanRevision, offered) -> tuple[PlanRevision, set[str]]:
-    """Offer each reviewed charge once. All changes stay in the preview until saved."""
+def _include_registers(store: Storage, plan: PlanRevision, offered):
+    """Offer register charges and retain the versions behind the preview.
+
+    Deferred orders are refreshed beside their scheduling controls, where IT
+    can keep the existing dates or explicitly bring the purchase forward.
+    """
     lines = {(line.expense_id, line.year): line for line in plan.lines}
     acquired = set()
+    deferred = {}
+    versions = {}
     for kind, lookup in (("subscription", store.get_subscription), ("request", store.get_request)):
         for item in store.list_items(record_type=kind):
             terms = lookup(item.item_id, item.revision)
@@ -160,17 +166,22 @@ def _include_registers(store: Storage, plan: PlanRevision, offered) -> tuple[Pla
             if not terms or not reviews:
                 st.caption(f"{item.item_id} needs saved details and an IT review before planning.")
                 continue
+            review = reviews[-1]
+            version = (item.revision, review.review_id)
             if isinstance(terms, PurchaseRequest):
                 acquired_on = item.purchase_date if item.lifecycle_status == "Acquired" else None
-                charge = terms.expense(plan.year, reviews[-1], acquired_on=acquired_on)
-                linked = [key for key in lines if key[0] == f"REQ:{item.item_id}"]
+                charge = terms.expense(plan.year, review, acquired_on=acquired_on)
+                expense_id = f"REQ:{item.item_id}"
+                linked = [key for key in lines if key[0] == expense_id]
+                if linked:
+                    versions[item.item_id] = version
                 if acquired_on:
-                    acquired.add(f"REQ:{item.item_id}")
+                    acquired.add(expense_id)
                     if linked:
                         # Reconcile the order in the preview only. Keep past snapshots intact.
                         for year in {plan.year, *(key[1] for key in linked)}:
-                            key = (f"REQ:{item.item_id}", year)
-                            scheduled = terms.expense(year, reviews[-1], acquired_on=acquired_on)
+                            key = (expense_id, year)
+                            scheduled = terms.expense(year, review, acquired_on=acquired_on)
                             if scheduled is None:
                                 lines.pop(key, None)
                             else:
@@ -179,14 +190,17 @@ def _include_registers(store: Storage, plan: PlanRevision, offered) -> tuple[Pla
                                 lines[key] = scheduled
                         continue
                 excluded = item.lifecycle_status in ("On hold", "Declined")
-                selected = lines.get((f"REQ:{item.item_id}", plan.year))
+                if not excluded and any(lines[key].has_purchase and key[1] > plan.year for key in linked):
+                    deferred[expense_id] = (item, terms, review)
+                    continue
+                selected = lines.get((expense_id, plan.year))
                 if (not acquired_on and selected and selected.has_purchase
                         and int(terms.target_date[:4]) < plan.year):
                     # IT may have deferred this purchase into the newly opened year.
                     # The target-date schedule alone would drop it or keep only the service.
                     charge = replace(selected, one_time_cents=terms.one_time_cents,
                                      recurring_cents=terms.recurring_cents(plan.year),
-                                     priority=reviews[-1].priority, reason=reviews[-1].reason)
+                                     priority=review.priority, reason=review.reason)
                 if excluded or charge is None:
                     removed = [key for key in linked if excluded or key[1] == plan.year]
                     if removed:
@@ -195,13 +209,11 @@ def _include_registers(store: Storage, plan: PlanRevision, offered) -> tuple[Pla
                         for key in removed:
                             del lines[key]
                     continue
-                # Only the schedule editor can bring a deferred purchase back into this year.
-                if any(lines[key].has_purchase and key[1] > plan.year for key in linked):
-                    continue
             else:
-                charge = terms.expense(plan.year, reviews[-1])
+                charge = terms.expense(plan.year, review)
             key = (charge.expense_id, charge.year)
             if key in lines:
+                versions[item.item_id] = version
                 charge = replace(charge, bucket=lines[key].bucket)
                 if charge == lines[key]:
                     continue
@@ -212,12 +224,38 @@ def _include_registers(store: Storage, plan: PlanRevision, offered) -> tuple[Pla
             label = f"{verb} {item.name} ({item.item_id}) · {plan.year}"
             if kind == "request":
                 label += f" · {item.lifecycle_status} · {dollars(charge.one_time_cents)} once"
-            label += f" · {dollars(charge.recurring_cents)} recurring"
+            label += f" · {dollars(charge.recurring_cents, incomplete=charge.partial_recurring)} recurring"
             # Updating either the item or its review requires a fresh selection.
-            widget = f"include_{plan.snapshot_id}_{item.item_id}_{item.revision}_{reviews[-1].review_id}"
+            widget = f"include_{plan.snapshot_id}_{item.item_id}_{item.revision}_{review.review_id}"
             if st.checkbox(label, key=widget):
                 lines[key] = charge
-    return replace(plan, lines=tuple(lines.values())), acquired
+                versions[item.item_id] = version
+    return replace(plan, lines=tuple(lines.values())), acquired, deferred, versions
+
+
+def _refresh_deferred(plan, item, terms, review, *, rescheduling):
+    """Offer a quote refresh on its own and always use current terms when rescheduling."""
+    try:
+        updated = terms.refresh_purchase(plan, review)
+    except ValueError as error:
+        if rescheduling:
+            raise
+        # A newly added service may conflict with an existing reserve.
+        # Keep the saved order intact while IT edits other expenses.
+        st.warning(f"{item.item_id} · {error}")
+        return plan
+    if updated == plan:
+        return plan
+    details = (f"{item.name} ({item.item_id}) · {review.priority} · "
+               f"{dollars(terms.one_time_cents)} once · "
+               f"{dollars(terms.recurring_cents(plan.year))} recurring in {plan.year}")
+    if rescheduling:
+        st.info(f"Using the latest request and IT review for {details}")
+        return updated
+    widget = f"include_{plan.snapshot_id}_{item.item_id}_{item.revision}_{review.review_id}"
+    if st.checkbox(f"Update {details} · keep schedule", key=widget, help=review.reason):
+        return updated
+    return plan
 
 
 def _include_equipment(store: Storage, plan: PlanRevision, offered):
@@ -277,7 +315,8 @@ def _describe(line):
     if not line:
         return "—"
     return (f"{line.source_id} · {line.bucket.capitalize()} · {dollars(line.one_time_cents)} once"
-            f" · {dollars(line.recurring_cents)} recurring · {line.priority} · {line.reason}")
+            f" · {dollars(line.recurring_cents, incomplete=line.partial_recurring)} recurring"
+            f" · {line.priority} · {line.reason}")
 
 
 def _review_carry(plan: PlanRevision, carry: CarryForward, changes) -> CarryForward:
@@ -323,9 +362,10 @@ def edit_selections(store: Storage, plan: PlanRevision, carry: CarryForward | No
         carry = _review_carry(plan, carry, changes)
         if carry.selected:
             plan = replace(plan, lines=carry.apply(plan.lines))
-    plan, acquired = _include_registers(store, plan, offered)
+    plan, acquired, deferred, versions = _include_registers(store, plan, offered)
     with st.expander("Equipment replacements", expanded=True, icon=":material/devices:"):
-        plan, versions, forecasts, issued = _include_equipment(store, plan, offered)
+        plan, equipment_versions, forecasts, issued = _include_equipment(store, plan, offered)
+        versions.update(equipment_versions)
     preview = plan
     valid = True
     expenses = {}
@@ -373,10 +413,11 @@ def edit_selections(store: Storage, plan: PlanRevision, carry: CarryForward | No
             target = row.number_input(f"Purchase year for {expense_id}", min_value=earliest,
                                       max_value=9999, value=max(earliest, default), key=f"year_{key}", width=208)
         row.caption(schedule)
-        if not action:
-            continue
         try:
-            preview = revise_expense(preview, expense_id, action, target)
+            if action:
+                preview = revise_expense(preview, expense_id, action, target)
+            if expense_id in deferred:
+                preview = _refresh_deferred(preview, *deferred[expense_id], rescheduling=bool(action))
         except ValueError as error:
             st.error(f"{label} — {error}")
             valid = False
@@ -384,9 +425,9 @@ def edit_selections(store: Storage, plan: PlanRevision, carry: CarryForward | No
 
 
 def save_revision(store: Storage, preview: PlanRevision, versions, carry=None) -> None:
-    """Save a draft or revision if the plan and selected equipment are still current."""
+    """Save only while the plan, register records and latest reviews are still current."""
     try:
-        saved = store.save_revision(preview, expected_equipment=versions, carry=carry)
+        saved = store.save_revision(preview, expected_sources=versions, carry=carry)
     except StaleRevisionError as error:
         st.warning(f"Nothing was saved. Refresh and review the latest revision. {error}")
     else:
@@ -404,8 +445,7 @@ def _amount(summary: PlanSummary, field: str) -> str:
     value = getattr(summary, field)
     if value is None:
         return "Awaiting cap"
-    suffix = " (incomplete)" if field in summary.incomplete_fields else ""
-    return dollars(value) + suffix
+    return dollars(value, incomplete=field in summary.incomplete_fields)
 
 
 @st.dialog("The plan changed", dismissible=False)
@@ -541,7 +581,8 @@ def show_schedule(plan: PlanRevision, original: PlanRevision, summary: PlanSumma
         rows = [
             {"Item": line.source_id, "Expense": line.expense_id, "Category": line.bucket.capitalize(),
              "Priority": line.priority, "IT reason": line.reason,
-             "One-time": dollars(line.one_time_cents), "Recurring": dollars(line.recurring_cents)}
+             "One-time": dollars(line.one_time_cents),
+             "Recurring": dollars(line.recurring_cents, incomplete=line.partial_recurring)}
             for line in plan.lines if line.year == year
         ]
         if rows:

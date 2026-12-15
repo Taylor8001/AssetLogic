@@ -2,15 +2,15 @@
 
 **December 15, 2026 · Independent candidate · Due December 15 at 9:30 a.m. Central**
 
-**P0–P5 implemented.** **129 tests passed** on disposable data, including T1–T6. Taylor verified the handoff, downloads and offline restart in stages. A complete offline run is still open.
+**P0–P5 implemented.** **137 tests passed** on disposable data, including T1–T6. Taylor verified the handoff, downloads and offline restart in stages. A complete offline run is still open.
 
-**Tested worktrees on December 15.** Taylor’s `AssetLogic` worktree was on `Mine` with base commit `33c86b1` plus uncommitted [equipment changes](#2026-12-14--taylors-build--equipment-overview-and-lifespans), [renewal and planning changes](#2026-12-15--taylors-build--renewals-and-carry-forward) and [visual polish](#2026-12-15--taylors-build--visual-polish). The partner’s `AssetLogic.worktrees/origin-Partners` was clean on `Partners` at `a774b22`. Only Taylor’s working copy was tested in this run.
+**Tested worktrees on December 15.** Taylor’s `AssetLogic` worktree was on `Mine` at `701b937` with the [three planning fixes](#2026-12-15--taylors-build--three-planning-fixes) applied locally. The partner’s `AssetLogic.worktrees/origin-Partners` was on `Partners` at `a774b22`. Only Taylor’s working copy was tested in this run.
 
-Taylor uses GPT/Codex for implementation and Claude Code for polish. Both partners build the full application independently. Follow [AGENTS.md](../../AGENTS.md) and [REQUIREMENTS.md](REQUIREMENTS.md). Taylor handles Git and selects each task. On resume, verify the current branch and commit with `git worktree list` and local edits with `git status -sb`. Preserve local edits.
+Taylor confirmed that the team selected `Mine` for submission and presentation. Taylor used ChatGPT and Codex only. Mitchell used Claude and Claude Code. Taylor handled integration and manages Git. Follow [AGENTS.md](../../AGENTS.md) and [REQUIREMENTS.md](REQUIREMENTS.md). Check both worktrees before further comparison and preserve local edits.
 
 ### Run and verify on Windows
 
-After [setup](../setup.md), run either command in PowerShell from the project root. Tested with Python 3.14.7, Streamlit 1.68.0 and SQLite 3.50.4. The guide suggests Python 3.12.
+After [setup](../setup.md), run either command in PowerShell from the project root. Tested with Python 3.14.7, Streamlit 1.68.0 and SQLite 3.50.4.
 
 ```powershell
 # Launch the app
@@ -269,7 +269,40 @@ Added [Launch AssetLogic.bat](../../Launch%20AssetLogic.bat) and updated the REA
 - **Automated checks.** All 129 tests passed in 48.910 seconds on disposable data. UI type checks passed. The local Streamlit API opened all six IT views and Finance. IT saw the $2,500 return, reason, $500 balance and $700 upper gap after Refresh. Headless Edge checks covered both themes, the Finance form and a missing-quote preview. Some queue IDs and dates wrap at laptop widths.
 - **Human review pending.** Check the final layout on the presentation screen during the full offline rehearsal.
 
+### 2026-12-15 | Taylor's build | Three planning fixes
+
+- **Partial subscription quotes.** Codex added `plan_lines.partial_recurring` with a default of zero for older databases and backups. Prior snapshots retain their saved figures. [Billing tests](../../tests/test_subscriptions.py) cover mixed, free and unpriced periods, carry-forward and restore. Nine priced months contributed $3,750. With the router, IT, Finance and the downloaded CSV showed $5,750 planned and $6,950 upper, both incomplete. The $2,500 cap left a $4,450 upper gap. A localhost restart retained those figures.
+- **Deferred purchases.** [Request tests](../../tests/test_purchases.py) cover updating prices and IT reviews while keeping the schedule. The Finance CSV showed one $200 service in 2027 and one $1,400 purchase in 2028. Funding the cameras in 2027 instead produced $3,600 planned including the router. The earlier snapshot stayed readable.
+- **Stale previews.** [Storage](../../storage.py) checks selected item revisions and latest review IDs under the write lock. A changed subscription, request price or review alone each blocked the old save. [Legacy database and backup tests](../../tests/test_plan_years.py) passed.
+- **Automated evidence.** All 137 tests passed in 47.486 seconds on disposable databases. Type checks passed for the application modules touched. The local Streamlit API exercised both roles, stale saves, CSV downloads and restart. Human offline verification remains pending.
+
+### 2026-12-15 | Taylor's build | Windows setup and T1–T3 retest
+
+Codex updated the [README](../../README.md) and [Windows guide](../setup.md). Automated checks used `Mine` at `701b937` plus the local planning fixes. A disposable copy of the source, sample files and tests installed from `requirements.txt` in a new Python 3.14.7 environment. `pip check` passed, the manual launch command returned HTTP 200 at `/_stcore/health`, and all 137 tests passed in 48.374s. Signed-out download, final team build identification and a complete human offline run remain open.
+
+Focused output from the working copy with separate temporary databases
+
+```powershell
+.\.venv\Scripts\python.exe -B -m unittest discover -s tests -v -k test_t1_ -k test_t2_ -k test_t3_ -k test_finance_round_trip_and_stale_return
+```
+
+```text
+Ran 9 tests in 7.690s
+
+OK
+```
+
+- [T1](../../tests/test_purchases.py) added $920 to $2,000. The cap and approval left four devices. Acquisition produced six devices and one new service. A second save was rejected.
+- [T2](../../tests/test_app.py) showed $500 remaining and a $700 upper gap at $2,500. With $3,200 and explicit L1 funding, planned and upper were $3,200. The original CSV stayed identical and L1 appeared only in 2027.
+- [T3](../../tests/test_equipment_csv.py) rejected row 3 for `purchase_date` and separately for `item_id`. A separate process reopened the unchanged two-device fixture after each rejection. The corrected template added two devices.
+
+### 2026-12-15 | Canvas documents
+
+Taylor confirmed the roles and final build. Codex prepared [submission PDFs](../../submission%20docs/) and corrected only the sentence about Taylor's AI tools in Mitchell's PDF. Nine focused T1–T3 and Finance tests passed in 7.611s. Signed-out checks of the Mine page and ZIP returned 404. Publication and public access verification remain open.
+
 ## Integration decisions
+
+Taylor chose the Streamlit build on `Mine` for its IT and Finance workflow. Taylor reviewed the comparison with Mitchell's Flask build on `Partners` and directed Codex to implement selected ideas locally. See the December 14 equipment overview and lifespans entry for the source snapshots, selections and tests. No partner code was copied.
 
 At comparison time, record each worktree's folder, branch, commit and local changes. Include the partner's original repository revision if known. Record the chosen base, reasons and integration target here when selected. On resume, verify these against `git worktree list` and each folder's status. Keep candidate evidence separate from release results.
 

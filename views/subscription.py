@@ -112,7 +112,11 @@ def _billing_year(item: Item, terms: Subscription | OrderSubscription) -> int:
     with st.container(horizontal=True, vertical_alignment="center"):
         year = st.number_input("Billing year", min_value=1, max_value=9999, width=208,
                                value=int(start[:4]), key=f"billing_{item.item_id}")
-        st.text(f"Scheduled charges in {year}: {dollars(terms.scheduled_cents(year))}")
+        if isinstance(terms, Subscription):
+            amount, partial = terms.scheduled_cost(year)
+        else:
+            amount, partial = terms.scheduled_cents(year), False
+        st.text(f"Scheduled charges in {year}: {dollars(amount, incomplete=partial)}")
     return year
 
 
