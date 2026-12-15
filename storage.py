@@ -17,7 +17,7 @@ from pathlib import Path
 
 import backup
 from equipment_csv import EquipmentBatch, parse_equipment_csv
-from planning import Expense, Item, ItemChange, PlanRevision, Review
+from planning import MAX_LIFESPAN_YEARS, CarryForward, Expense, Item, ItemChange, PlanRevision, Review
 from purchases import DECISIONS, OrderSubscription, PurchaseRequest
 from sample_data import demo
 from subscriptions import Subscription
@@ -41,7 +41,7 @@ _SCHEMA = (
     """CREATE TABLE plan_revisions (
         plan_id TEXT, year INTEGER NOT NULL, revision INTEGER CHECK (revision > 0),
         state TEXT NOT NULL, cap_cents INTEGER CHECK (cap_cents >= 0),
-        submitted_at TEXT, cap_reason TEXT, returned_at TEXT,
+        submitted_at TEXT, cap_reason TEXT, returned_at TEXT, carry_baseline TEXT,
         PRIMARY KEY (plan_id, revision)
     ) STRICT""",
     """CREATE TABLE plan_lines (
@@ -118,16 +118,20 @@ _SUBSCRIPTION_SCHEMA = """CREATE TABLE subscription_terms (
 
 
 def _subscription(db, item_id, revision):
-    """Read seat terms as of the given item revision. Use None for the latest terms."""
-    row = db.execute(
+    """Load the latest decision and prior agreements visible at this item revision."""
+    rows = db.execute(
         """SELECT item_id, purchased_seats, active_seats, usage_start, usage_end, action,
                   proposed_seats, unit_price_cents, billing_period, renewal_date,
                   notice_deadline, effective_date, confirmed
            FROM subscription_terms WHERE item_id = ? AND (? IS NULL OR revision <= ?)
-           ORDER BY revision DESC LIMIT 1""",
+           ORDER BY revision DESC""",
         (item_id, revision, revision),
-    ).fetchone()
-    return Subscription(*row[:-1], confirmed=bool(row[-1])) if row else None
+    )
+    latest = rows.fetchone()
+    if latest is None:
+        return None
+    history = [Subscription(*row[:-1], confirmed=True) for row in rows if row[-1]]
+    return Subscription(*latest[:-1], confirmed=bool(latest[-1]), history=tuple(reversed(history)))
 
 
 def _insert_subscription(db, terms, revision):
@@ -139,7 +143,7 @@ def _insert_subscription(db, terms, revision):
            VALUES (:item_id, :revision, :purchased_seats, :active_seats, :usage_start,
                    :usage_end, :action, :proposed_seats, :unit_price_cents, :billing_period,
                    :renewal_date, :notice_deadline, :effective_date, :confirmed)""",
-        {**asdict(terms), "revision": revision},
+        {**asdict(replace(terms, history=())), "revision": revision},
     )
 
 
@@ -164,6 +168,7 @@ _EQUIPMENT_COLUMNS = {
     "planned_replacement_date": "TEXT",
     "revision": "INTEGER NOT NULL DEFAULT 1",
     "record_type": "TEXT NOT NULL DEFAULT 'equipment' CHECK (record_type IN ('equipment', 'subscription', 'request'))",
+    "lifespan_years": f"INTEGER CHECK (lifespan_years BETWEEN 1 AND {MAX_LIFESPAN_YEARS})",
 }
 # Positional reads such as Item(*row) depend on the dataclass field order.
 _ITEM_FIELDS = ("item_id", "name", *_EQUIPMENT_COLUMNS)
@@ -289,14 +294,14 @@ _PLAN_SNAPSHOTS = """
 """
 
 
-def _insert_plan(db, plan):
+def _insert_plan(db, plan, carry_baseline=None):
     """Save a snapshot header and its full schedule in display order."""
     db.execute(
         """INSERT INTO plan_revisions
-           (plan_id, year, revision, state, cap_cents, submitted_at, cap_reason, returned_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+           (plan_id, year, revision, state, cap_cents, submitted_at, cap_reason, returned_at, carry_baseline)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (plan.plan_id, plan.year, plan.snapshot_id, plan.state, plan.cap_cents,
-         plan.submitted_at, plan.cap_reason, plan.returned_at),
+         plan.submitted_at, plan.cap_reason, plan.returned_at, carry_baseline),
     )
     # The final eight columns follow Expense's field order via astuple below.
     db.executemany(
@@ -337,21 +342,18 @@ def _get_plan(db, plan_id: str, snapshot_id: int | None = None) -> PlanRevision 
     return _load_snapshot(db, row) if row else None
 
 
-def _carry_forward(db, year):
-    """Build a new year's schedule from the latest revision of the nearest prior year.
-
-    Preserve future purchases and recalculate bills from current terms for
-    previously selected subscriptions and orders. This runs once at draft
-    creation. Later changes to either plan leave the other plan intact.
-    """
-    source = db.execute(
-        """SELECT plan_id, revision FROM plan_revisions WHERE year < ?
+def _prior_plan(db, year):
+    """Pick a source at creation. A later insertion of an intervening year cannot redirect it."""
+    return db.execute(
+        """SELECT plan_id, year, revision FROM plan_revisions WHERE year < ?
            ORDER BY year DESC, revision DESC LIMIT 1""", (year,)
     ).fetchone()
-    if not source:
-        return ()
+
+
+def _carry_forward(db, year, source):
+    """Use the same future purchases and live billing rules at creation and review."""
     schedules = {}
-    for line in _plan_lines(db, *source):
+    for line in _plan_lines(db, source[0], source[2]):
         schedules.setdefault(line.expense_id, {})[line.year] = line
 
     lines = []
@@ -390,6 +392,55 @@ def _carry_forward(db, year):
                                               recurring_cents=recurring)
         lines.extend(remaining.values())
     return tuple(lines)
+
+
+def _baseline(source_id, lines):
+    # Billing can change independently of the source plan's snapshot number.
+    # Keep the actual accepted schedule so a changed rate is detectable too.
+    return json.dumps({"source": source_id, "lines": [asdict(line) for line in lines]})
+
+
+def _carry_review(db, plan):
+    """Read the most recent accepted baseline, even after unrelated IT or Finance saves."""
+    row = db.execute(
+        """SELECT carry_baseline FROM plan_revisions
+           WHERE plan_id = ? AND revision <= ? AND carry_baseline IS NOT NULL
+           ORDER BY revision DESC LIMIT 1""", (plan.plan_id, plan.snapshot_id)
+    ).fetchone()
+    if row:
+        saved = json.loads(row[0])
+        source = db.execute(
+            """SELECT plan_id, year, revision FROM plan_revisions
+               WHERE plan_id = ? AND year < ? ORDER BY revision DESC LIMIT 1""",
+            (saved["source"], plan.year),
+        ).fetchone()
+        baseline = tuple(Expense(**line) for line in saved["lines"])
+    else:
+        # Older builds only populated opening drafts through carry-forward.
+        # An empty initial draft could be intentional, so leave it independent.
+        first = _get_plan(db, plan.plan_id, 1)
+        if not first or first.state != "draft" or not first.lines:
+            return None
+        source = _prior_plan(db, plan.year)
+        baseline = first.lines
+    if not source:
+        return None
+    incoming = _carry_forward(db, plan.year, source)
+    # A register addition uses EQ:<device> even when an earlier plan calls
+    # the same replacement L1 or R1. Keep the destination ID so the review
+    # compares the two schedules instead of offering a second purchase.
+    replacements = {line.source_id: line.expense_id for line in (*baseline, *plan.lines)
+                    if line.has_purchase}
+    aliases = {}
+    for line in incoming:
+        local_id = replacements.get(line.source_id)
+        if (local_id and line.has_purchase
+                and f"EQ:{line.source_id}" in (line.expense_id, local_id)):
+            aliases[line.expense_id] = local_id
+    if aliases:
+        incoming = tuple(replace(line, expense_id=aliases[line.expense_id])
+                         if line.expense_id in aliases else line for line in incoming)
+    return CarryForward(*source, baseline, incoming)
 
 
 def _seed_demo(db):
@@ -438,10 +489,17 @@ class Storage:
                     db.execute("ALTER TABLE plan_revisions ADD COLUMN cap_reason TEXT")
                 if "returned_at" not in columns:
                     db.execute("ALTER TABLE plan_revisions ADD COLUMN returned_at TEXT")
+                if "carry_baseline" not in columns:
+                    db.execute("ALTER TABLE plan_revisions ADD COLUMN carry_baseline TEXT")
                 if "item_history" not in tables:
                     _initialize_equipment(db)
-                elif "record_type" not in {r[1] for r in db.execute("PRAGMA table_info(items)")}:
-                    db.execute("ALTER TABLE items ADD COLUMN record_type " + _EQUIPMENT_COLUMNS["record_type"])
+                else:
+                    # Existing devices and historical snapshots keep their category
+                    # policy until IT explicitly saves a device-specific lifespan.
+                    item_columns = {r[1] for r in db.execute("PRAGMA table_info(items)")}
+                    for name in ("record_type", "lifespan_years"):
+                        if name not in item_columns:
+                            db.execute(f"ALTER TABLE items ADD COLUMN {name} {_EQUIPMENT_COLUMNS[name]}")
                 review_columns = {r[1] for r in db.execute("PRAGMA table_info(reviews)")}
                 if "owner" not in review_columns:
                     db.execute("ALTER TABLE reviews ADD COLUMN owner TEXT NOT NULL DEFAULT ''")
@@ -774,8 +832,13 @@ class Storage:
             if _order_subscription(db, item.item_id):
                 raise ValueError("This subscription is billed once through its purchase request.")
             previous = _subscription(db, item.item_id, item.revision)
-            if previous and previous.confirmed:
-                raise ValueError("These renewal terms have already been confirmed.")
+            if previous:
+                if previous.confirmed:
+                    if terms.confirmed:
+                        raise ValueError("These renewal terms have already been confirmed.")
+                    terms.validate_successor(previous)
+                elif previous.history:
+                    terms.validate_successor(previous.history[-1])
             if terms.confirmed and (item != current or previous != replace(terms, confirmed=False)):
                 raise ValueError("Save the proposed terms before confirming them.")
             if previous == terms and current == item:
@@ -837,10 +900,16 @@ class Storage:
             if db.execute("SELECT 1 FROM plan_revisions WHERE year = ? OR plan_id = ?",
                           (year, plan_id)).fetchone():
                 raise StaleRevisionError(f"A plan for {year} already exists. Open it in Plan year.")
-            lines = _carry_forward(db, year) if carry_forward else ()
+            source = _prior_plan(db, year) if carry_forward else None
+            lines = _carry_forward(db, year, source) if source else ()
             draft = PlanRevision(plan_id, year, 0, "draft", lines)
-            _insert_plan(db, draft)
+            _insert_plan(db, draft, _baseline(source[0], lines) if source else None)
             return draft
+
+    def carry_review(self, plan: PlanRevision) -> CarryForward | None:
+        """Preview upstream differences without writing either plan."""
+        with self._transaction() as db:
+            return _carry_review(db, plan)
 
     def get_plan(self, plan_id: str, snapshot_id: int | None = None) -> PlanRevision | None:
         """Read a specific saved snapshot or the latest, including all years."""
@@ -857,7 +926,7 @@ class Storage:
                 (plan_id, include_drafts),
             ))
 
-    def save_revision(self, preview: PlanRevision, *,
+    def save_revision(self, preview: PlanRevision, *, carry: CarryForward | None = None,
                       expected_equipment: dict[str, tuple[int, str]] | None = None) -> PlanRevision:
         """Append a draft, a corrected submission or an update under the returned cap.
 
@@ -879,7 +948,8 @@ class Storage:
             submitted_at=None if draft else datetime.now(UTC).isoformat(timespec="seconds"),
         )
         # Check again under the write lock in case Finance has just answered.
-        self.save_plan(snapshot, expected_equipment=expected_equipment, expected_state=parent.state)
+        self.save_plan(snapshot, expected_equipment=expected_equipment,
+                       expected_state=parent.state, carry=carry)
         return snapshot
 
     def submit_plan(self, displayed: PlanRevision) -> PlanRevision:
@@ -894,7 +964,7 @@ class Storage:
         self.save_plan(snapshot, expected_state=displayed.state)
         return snapshot
 
-    def save_plan(self, plan: PlanRevision, *,
+    def save_plan(self, plan: PlanRevision, *, carry: CarryForward | None = None,
                   expected_equipment: dict[str, tuple[int, str]] | None = None,
                   expected_state: str | None = None) -> None:
         """Append the next snapshot. IT cannot assign a new Finance revision."""
@@ -961,7 +1031,15 @@ class Storage:
                     if (line.expense_id != f"REQ:{line.source_id}" or line.bucket == "contingency"
                             or (line.one_time_cents, line.recurring_cents) != request.charges(line.year, day)):
                         raise StaleRevisionError("Revise selections to use the recorded acquisition date.")
-            _insert_plan(db, plan)
+            baseline = None
+            if carry and carry.selected:
+                # Check both the source snapshot and recalculated bills under
+                # the same lock as the destination save. Never accept unseen changes.
+                current = _get_plan(db, plan.plan_id)
+                if not current or _carry_review(db, current) != replace(carry, selected=frozenset()):
+                    raise StaleRevisionError("Carried costs changed. Review the source year again.")
+                baseline = _baseline(carry.source_id, carry.apply(carry.baseline))
+            _insert_plan(db, plan, baseline)
 
     def return_cap(self, displayed: PlanRevision, cap_cents: int, reason: str | None = None) -> int:
         """Check the exact submission, return one cap and report the new Finance revision.

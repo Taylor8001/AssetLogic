@@ -25,21 +25,28 @@ def _restore(store, content, preview, confirmation):
 
 def backup_panel(store: Storage):
     """Offer a SQLite snapshot for download and preview a whole-database restore."""
-    st.header("Backup & restore")
+    st.header("Backup & restore", icon=":material/backup:")
     st.write("Move all saved AssetLogic records to another installation or return to a previous backup.")
     st.caption("This file contains both IT and Finance history. Keep it private. "
                "Each installation works independently after a transfer.")
-    st.subheader("Save a backup")
-    st.write("Use Refresh before downloading to include the latest saved changes.")
     try:
         content = store.create_backup()
     except (ValueError, OSError, sqlite3.Error):
         st.error("Could not verify a backup. Check the database and available disk space.")
         return
-    st.download_button("Download backup", content,
-                       file_name=datetime.now().strftime("AssetLogic-%Y%m%d-%H%M%S.sqlite3"),
-                       mime="application/vnd.sqlite3", on_click="ignore")
-    st.divider()
+    with st.container(border=True, horizontal=True, vertical_alignment="center"):
+        with st.container(gap="xsmall"):
+            st.subheader("Save a backup")
+            st.caption("Use Refresh before downloading to include the latest saved changes.")
+        st.download_button("Download backup", content, icon=":material/download:",
+                           file_name=datetime.now().strftime("AssetLogic-%Y%m%d-%H%M%S.sqlite3"),
+                           mime="application/vnd.sqlite3", on_click="ignore")
+    with st.container(border=True):
+        _restore_panel(store, content)
+
+
+def _restore_panel(store: Storage, content: bytes):
+    """Preview the upload against the same snapshot offered for download."""
     st.subheader("Restore from a backup")
     upload = st.file_uploader("Choose a trusted backup from this version of AssetLogic",
                               type=["sqlite3"], key="backup_upload")
@@ -63,5 +70,6 @@ def backup_panel(store: Storage):
     # Changing the upload or the local records invalidates earlier consent.
     confirmation = f"confirm_{preview.incoming_hash}_{preview.current_hash}"
     confirmed = st.checkbox("I want to replace all current records with this backup.", key=confirmation)
-    st.button("Restore backup", key="restore_backup", type="primary", disabled=not confirmed,
+    st.button("Restore backup", key="restore_backup", type="primary", icon=":material/restore:",
+              disabled=not confirmed,
               on_click=_restore, args=(store, data, preview, confirmation))

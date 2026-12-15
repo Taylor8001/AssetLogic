@@ -59,15 +59,15 @@ def review_panel(store: Storage, item: Item, reviews: tuple[Review, ...], decisi
     Supply reviews oldest first, with ties in insertion order. The purchase
     register supplies the allowed status changes through decisions.
     """
-    st.subheader("IT reviews")
+    st.subheader("IT reviews", icon=":material/fact_check:")
     if reviews:
-        with st.container(border=True):
+        with st.container(border=True, gap="xsmall"):
             st.markdown("**Latest assessment**")
             _assessment(reviews[-1])
         if len(reviews) > 1:
-            with st.expander(f"Previous decisions ({len(reviews) - 1})"):
+            with st.expander(f"Previous decisions ({len(reviews) - 1})", icon=":material/history:"):
                 for review in reversed(reviews[:-1]):
-                    with st.container(border=True):
+                    with st.container(border=True, gap="xsmall"):
                         _assessment(review)
     else:
         st.caption("No reviews recorded.")
@@ -80,8 +80,8 @@ def review_panel(store: Storage, item: Item, reviews: tuple[Review, ...], decisi
     # The decision itself only exists once the request is ready for review.
     awaiting_details = item.record_type == "request" and not store.get_request(item.item_id, item.revision)
     title = "Optional assessment before purchase details" if awaiting_details else "Add IT review"
-    with st.expander(title, expanded=not reviews and not awaiting_details):
-        with st.form(prefix + "form", enter_to_submit=False):
+    with st.expander(title, expanded=not reviews and not awaiting_details, icon=":material/add:"):
+        with st.form(prefix + "form", enter_to_submit=False, border=False):
             st.caption("All assessment fields are required. Save this review before leaving the record.")
             if decisions:
                 st.selectbox("Request decision", decisions, index=None, placeholder="Optional · Keep current status",
@@ -124,10 +124,11 @@ def _add_record(store, record_type):
 def review_register(store: Storage, record_type: str):
     """Keep record identity and IT review history shared across registers."""
     label = {"subscription": "subscription", "request": "purchase request"}[record_type]
-    st.header(f"{label.capitalize()} reviews")
+    icon = ":material/subscriptions:" if record_type == "subscription" else ":material/shopping_cart:"
+    st.header(f"{label.capitalize()} reviews", icon=icon)
     items = {item.item_id: item for item in store.list_items(record_type=record_type)}
-    with st.expander(f"Add {label}", expanded=not items):
-        with st.form(record_type + "_record", enter_to_submit=False):
+    with st.expander(f"Add {label}", expanded=not items, icon=":material/add:"):
+        with st.form(record_type + "_record", enter_to_submit=False, border=False):
             st.caption("Both fields are required. Adding a record does not authorize spending.")
             record_id, name = st.columns(2)
             record_id.text_input("Record ID", key=record_type + "_id")

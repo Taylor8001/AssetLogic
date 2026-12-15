@@ -1,11 +1,35 @@
 [theme]
-# Keep the user's light or dark appearance. Use blue for normal actions.
-primaryColor = "#1665B5"
-paddingTop = "3.5rem"
+# Use Streamlit's bundled fonts so the two appearances also work offline.
+primaryColor = "#165FA8"
+headingFontSizes = ["2rem", "1.55rem", "1.22rem", "1.1rem", "1rem", "0.95rem"]
+headingFontWeights = [700, 650, 600, 600, 600, 600]
+metricValueFontSize = "1.65rem"
+metricValueFontWeight = 600
+baseRadius = "0.7rem"
+buttonRadius = "0.5rem"
+showWidgetBorder = true
+paddingTop = "1.5rem"
 paddingBottom = "2.5rem"
 
+[theme.light]
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F2F6FB"
+textColor = "#172C45"
+linkColor = "#125B9D"
+borderColor = "#C9D5E3"
+dataframeBorderColor = "#D3DDE9"
+dataframeHeaderBackgroundColor = "#EAF0F8"
+dataframeHeaderTextColor = "#314961"
+
 [theme.dark]
-linkColor = "#87C5FF"
+backgroundColor = "#101823"
+secondaryBackgroundColor = "#1C2A3C"
+textColor = "#ECF2F9"
+linkColor = "#91C9FF"
+borderColor = "#3B4F67"
+dataframeBorderColor = "#35485F"
+dataframeHeaderBackgroundColor = "#213247"
+dataframeHeaderTextColor = "#D3E1F1"
 
 [client]
 toolbarMode = "minimal"

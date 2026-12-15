@@ -162,6 +162,64 @@ class SubscriptionWorkflow(unittest.TestCase):
         self.assertEqual(len(self.store.item_history(ITEM.item_id)), 3)
         self.assertEqual(self.store.list_reviews(ITEM.item_id), (REVIEW,))
 
+    def test_second_renewal_preserves_first_rate_and_seats_until_confirmed(self):
+        first = self.store.save_subscription(ITEM, T4)
+        locked = self.store.save_subscription(first, replace(T4, confirmed=True))
+        page = self.open_page()
+        prefix = f"terms_LIC-1_{locked.revision}_"
+        page.toggle(key=prefix + "editing").set_value(True).run()
+        self.assertTrue(page.number_input(key=prefix + "purchased").disabled)
+        self.assertEqual(page.number_input(key=prefix + "purchased").value, 25)
+        self.assertIsNone(page.number_input(key=prefix + "active").value)
+        page.number_input(key=prefix + "active").set_value(17)
+        page.number_input(key=prefix + "proposed").set_value(20)
+        page.selectbox(key=prefix + "action").select("Reduce")
+        page.text_input(key=prefix + "price").set_value("125")
+        for key, day in (("start", "2028-01-01"), ("end", "2028-03-31"),
+                         ("notice", "2028-05-31"), ("renewal", "2028-07-01")):
+            page.date_input(key=prefix + key).set_value(date.fromisoformat(day))
+        page.button(key="save_proposal").click().run()
+        self.assertFalse(page.exception)
+        pending = self.store.get_subscription(ITEM.item_id)
+        self.assertEqual(pending.scheduled_cents(2028), 300_000)
+        self.assertEqual(pending.savings_cents, 50_000)
+        current = self.store.get_item(ITEM.item_id)
+        with self.assertRaises(ValueError):
+            self.store.save_subscription(current, replace(pending, effective_date=T4.effective_date))
+        with self.assertRaises(ValueError):
+            self.store.save_subscription(current, replace(pending, purchased_seats=50))
+        next(c for c in page.checkbox if c.key.endswith("_consent")).check().run()
+        page.button(key="confirm_terms").click().run()
+        self.assertFalse(page.exception)
+        reopened = Storage(self.path)
+        terms = reopened.get_subscription(ITEM.item_id)
+        self.assertEqual(terms.history, (reopened.get_subscription(ITEM.item_id, locked.revision),))
+        self.assertEqual([terms.scheduled_cents(y) for y in (2026, 2027, 2028, 2029)],
+                         [600_000, 300_000, 250_000, 250_000])
+        self.assertEqual(terms.annual_cost_on(date(2028, 6, 30)), 300_000)
+        self.assertEqual(terms.annual_cost_on(date(2028, 7, 1)), 250_000)
+        with self.assertRaises(StaleRevisionError):
+            reopened.save_subscription(current, replace(pending, confirmed=True))
+        self.assertIn("Previous agreements", [e.label for e in self.open_page().expander])
+
+    def test_monthly_cancellation_and_restart_have_disjoint_bills(self):
+        item = ITEM
+        monthly = replace(T4, billing_period="Monthly", unit_price_cents=1000)
+        cancel = replace(monthly, action="Cancel", purchased_seats=25, proposed_seats=0,
+                         renewal_date="2027-09-01", effective_date="2027-09-01")
+        restart = replace(monthly, action="Renew", purchased_seats=20, proposed_seats=20,
+                          renewal_date="2027-12-01", effective_date="2027-12-01", unit_price_cents=1100)
+        for decision in (monthly, cancel, restart):
+            proposed = self.store.save_subscription(item, decision)
+            if decision == restart:
+                self.assertEqual(self.store.get_subscription(item.item_id).scheduled_cents(2028), 0)
+            item = self.store.save_subscription(proposed, replace(decision, confirmed=True))
+        terms = Storage(self.path).get_subscription(item.item_id)
+        self.assertEqual([day.month for day, _, _ in terms.bills(2027)], [*range(1, 9), 12])
+        self.assertEqual(terms.scheduled_cents(2027), 6 * 50_000 + 2 * 25_000 + 22_000)
+        self.assertEqual(terms.scheduled_cents(2028), 12 * 22_000)
+        self.assertEqual(terms.seats_on(date(2027, 10, 1)), 0)
+
     def test_plan_uses_bills_once_and_keeps_previous_revision(self):
         monthly = replace(T4, billing_period="Monthly", unit_price_cents=1_000)
         item = self.store.save_subscription(ITEM, monthly)

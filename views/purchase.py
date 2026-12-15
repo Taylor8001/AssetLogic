@@ -8,6 +8,7 @@ import streamlit as st
 from money import dollars, parse_dollars
 from purchases import DECISIONS, FREQUENCIES, KINDS, PurchaseRequest
 from views.navigation import form_actions, open_record
+from views.summary import amount_cards
 
 
 def _save_request(store, item, key):
@@ -40,7 +41,7 @@ def _form(store, item, request):
         return "" if amount is None else dollars(amount)
 
     key = f"purchase_{item.item_id}_{item.revision}_"
-    with st.form(key + "form", enter_to_submit=False):
+    with st.form(key + "form", enter_to_submit=False, border=request is None):
         st.caption("Required fields · Purchase name, type, department, purpose, quantity and target date.")
         name, kind, department = st.columns(3)
         name.text_input("Purchase name", item.name, key=key + "name")
@@ -54,7 +55,7 @@ def _form(store, item, request):
         unit.text_input("Unit price (USD)", money(request.unit_price_cents) if request else "",
                         key=key + "unit", max_chars=32)
         target.date_input("Target date", date.fromisoformat(request.target_date) if request else None,
-                          key=key + "target")
+                          key=key + "target", format="YYYY-MM-DD")
         fee, frequency = st.columns(2)
         fee.text_input("Service fee per order (USD)", money(request.service_fee_cents) if request else "",
                        key=key + "fee", max_chars=32)
@@ -97,7 +98,8 @@ def _acquisition_panel(store, item, request):
                 st.caption(f"Equipment records to create: {request.quantity}")
             if request.kind != "Equipment" or request.billing_frequency != "None":
                 st.caption("One subscription record will cover the order.")
-            st.date_input("Acquisition date (required)", date.fromisoformat(request.target_date), key=key)
+            st.date_input("Acquisition date (required)", date.fromisoformat(request.target_date),
+                          key=key, format="YYYY-MM-DD")
             st.caption("Confirm the date received. Service billing starts on this date. "
                        "Existing plan snapshots stay unchanged.")
             st.checkbox(f"I received order {item.item_id} and want to create its records. "
@@ -128,13 +130,14 @@ def purchase_panel(store, item):
             f" · Service per order: {dollars(request.service_fee_cents)} ({request.billing_frequency})")
     acquired_on = item.purchase_date if item.lifecycle_status == "Acquired" else None
     year = date.fromisoformat(acquired_on or request.target_date).year
-    purchase, service = st.columns(2)
-    purchase.metric(f"{year} one-time", dollars(request.one_time_cents))
-    service.metric(f"{year} recurring", dollars(request.recurring_cents(year, acquired_on)))
+    amount_cards(
+        (f"{year} one-time", dollars(request.one_time_cents)),
+        (f"{year} recurring", dollars(request.recurring_cents(year, acquired_on))),
+    )
     _acquisition_panel(store, item, request)
     decisions = DECISIONS.get(item.lifecycle_status, ())
     if decisions:
-        with st.expander("Edit purchase details"):
+        with st.expander("Edit purchase details", icon=":material/edit:"):
             _form(store, item, request)
         st.subheader("2 · Review and decide")
         st.caption("Choose a request decision under Add IT review. Leave it blank for a review only.")

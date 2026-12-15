@@ -6,12 +6,15 @@ tag and integrity checks cannot authenticate whoever supplied it.
 """
 
 import hashlib
+import json
 import sqlite3
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
+
+from planning import MAX_LIFESPAN_YEARS, Expense
 
 # The SQLite application ID encodes "ALB" and backup format version 1.
 _APPLICATION_ID = 0x414C4201
@@ -89,14 +92,59 @@ def open_backup(content):
             yield source, _validate(source)
 
 
+def _restore_columns(db, fields):
+    """Allow older backups to omit the two nullable additions.
+
+    Omitting those fields from INSERT gives legacy records a NULL value.
+    All other names and types must still match.
+    """
+    expected = _columns(db)
+    for table, column in (("items", ("lifespan_years", "INTEGER")),
+                          ("plan_revisions", ("carry_baseline", "TEXT"))):
+        if column not in fields[table] and column in expected[table]:
+            expected[table].remove(column)
+    if fields != expected:
+        raise ValueError("Incompatible backup. Use the same AssetLogic version.")
+    return expected
+
+
+def _check_carry_baselines(source):
+    """Validate the embedded schedules that SQLite foreign keys cannot check."""
+    years = dict(source.execute("SELECT DISTINCT plan_id, year FROM plan_revisions"))
+    for year, raw in source.execute(
+        "SELECT year, carry_baseline FROM plan_revisions WHERE carry_baseline IS NOT NULL"
+    ):
+        try:
+            saved = json.loads(raw)
+            if years[saved["source"]] >= year or not isinstance(saved["lines"], list):
+                raise ValueError
+            seen = set()
+            for fields in saved["lines"]:
+                line = Expense(**fields)
+                key = (line.expense_id, line.year)
+                if (not isinstance(line.expense_id, str) or type(line.year) is not int
+                        or line.year < year or key in seen):
+                    raise ValueError
+                seen.add(key)
+        except (ValueError, KeyError, TypeError, RecursionError) as error:
+            raise ValueError("The backup contains an invalid carry-forward schedule.") from error
+
+
 def describe(source, fields, db, content, current):
     """Build a preview from an open backup and the destination's snapshot bytes.
 
     Compare the uploaded fields with the live schema before counting records.
     The counts describe the upload, including retired items and draft revisions.
     """
-    if fields != _columns(db):
-        raise ValueError("Incompatible backup. Use the same AssetLogic version.")
+    _restore_columns(db, fields)
+    if ("carry_baseline", "TEXT") in fields["plan_revisions"]:
+        _check_carry_baselines(source)
+    if ("lifespan_years", "INTEGER") in fields["items"] and source.execute(
+        """SELECT 1 FROM items WHERE lifespan_years IS NOT NULL AND
+           (record_type != 'equipment' OR typeof(lifespan_years) != 'integer'
+            OR lifespan_years NOT BETWEEN 1 AND ?) LIMIT 1""", (MAX_LIFESPAN_YEARS,)
+    ).fetchone():
+        raise ValueError("The backup contains an invalid equipment lifespan.")
     counts = source.execute(
         """SELECT (SELECT count(*) FROM items), (SELECT count(*) FROM reviews),
                   (SELECT count(*) FROM plan_revisions)"""
@@ -124,9 +172,10 @@ def replace_records(db, source):
     The destination supplies the table and column names. Only row values
     come from the validated upload. The caller rolls back on any failure.
     """
+    destination = _restore_columns(db, _columns(source))
     for table in reversed(_TABLES):
         db.execute(f"DELETE FROM {table}")
-    for table, fields in _columns(db).items():
+    for table, fields in destination.items():
         # rowid breaks ties between reviews saved on the same day.
         columns = ", ".join(["rowid", *(name for name, _ in fields)])
         rows = source.execute(f"SELECT {columns} FROM {table}")

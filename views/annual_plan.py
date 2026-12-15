@@ -2,16 +2,19 @@
 
 from dataclasses import replace
 from datetime import date
+from hashlib import sha256
 from typing import Literal
 
 import streamlit as st
 
 from lifecycle import plan_replacement
 from money import dollars
-from planning import PlanRevision, PlanSummary, revise_expense, summarize_plan, unresolved_critical
+from planning import (CarryForward, PlanRevision, PlanSummary, revise_expense, summarize_plan,
+                      unresolved_critical)
 from purchases import OrderSubscription, PurchaseRequest
 from storage import StaleRevisionError, Storage
 from views.navigation import guard_plan, jump
+from views.summary import amount_cards
 
 
 def _create_plan(store, year, carry):
@@ -75,12 +78,12 @@ def select_year(store: Storage, role: str, controls) -> str | None:
             st.markdown(f"**Showing {choice}.** The {previous} plan is an IT draft until submitted.")
         show_finance_overview(overview, pending)
     if choice == new:
-        st.header("Start an annual plan")
+        st.header("Start an annual plan", icon=":material/calendar_month:")
         default = current
         while default in years and default < 9999:
             default += 1
         year = st.number_input("New plan year", min_value=1000, max_value=9999,
-                               value=default, step=1, key="new_plan_year")
+                               value=default, step=1, key="new_plan_year", width=248)
         if year in years:
             st.info(f"{year} already has a plan. Select it in Plan year above.")
             return None
@@ -90,9 +93,9 @@ def select_year(store: Storage, role: str, controls) -> str | None:
             carry = st.checkbox(f"Carry forward scheduled costs from {prior}", value=True,
                                 key=f"carry_{prior}")
             st.caption("Includes deferred purchases and scheduled bills from the latest saved "
-                       "revision. Leave unchecked for an empty plan. Later edits stay in their own year.")
+                       "revision. Review later changes in the plan editor. Leave unchecked for an independent plan.")
         st.caption("IT can edit the draft before submitting it to Finance for a new spending cap.")
-        st.button(f"Create {year} draft", key="create_plan", type="primary",
+        st.button(f"Create {year} draft", key="create_plan", type="primary", icon=":material/add:",
                   on_click=_create_plan, args=(store, year, carry))
         return None
     state["year_" + role] = choice
@@ -143,7 +146,7 @@ def select_revision(store: Storage, plan_id: str, role: str, controls):
     return plan, original, snapshot_id == latest
 
 
-def _include_registers(store: Storage, plan: PlanRevision) -> tuple[PlanRevision, set[str]]:
+def _include_registers(store: Storage, plan: PlanRevision, offered) -> tuple[PlanRevision, set[str]]:
     """Offer each reviewed charge once. All changes stay in the preview until saved."""
     lines = {(line.expense_id, line.year): line for line in plan.lines}
     acquired = set()
@@ -202,6 +205,9 @@ def _include_registers(store: Storage, plan: PlanRevision) -> tuple[PlanRevision
                 charge = replace(charge, bucket=lines[key].bucket)
                 if charge == lines[key]:
                     continue
+            if (charge,) in offered:
+                # The same live bill is already a choice in the carry-forward review.
+                continue
             verb = "Update" if key in lines else "Include"
             label = f"{verb} {item.name} ({item.item_id}) · {plan.year}"
             if kind == "request":
@@ -214,7 +220,7 @@ def _include_registers(store: Storage, plan: PlanRevision) -> tuple[PlanRevision
     return replace(plan, lines=tuple(lines.values())), acquired
 
 
-def _include_equipment(store: Storage, plan: PlanRevision):
+def _include_equipment(store: Storage, plan: PlanRevision, offered):
     """Preview equipment changes and collect inputs for scheduling and saving.
 
     Return the preview, selected item and review versions, forecasts by
@@ -251,7 +257,7 @@ def _include_equipment(store: Storage, plan: PlanRevision):
             continue
         forecasts[forecast.lines[0].expense_id] = forecast
         changes = {(line.expense_id, line.year): line for line in forecast.lines}
-        if all(lines.get(key) == line for key, line in changes.items()):
+        if forecast.lines in offered or all(lines.get(key) == line for key, line in changes.items()):
             continue
         updating = any(key in lines for key in changes)
         verb = "Update" if updating else "Include"
@@ -266,18 +272,60 @@ def _include_equipment(store: Storage, plan: PlanRevision):
     return replace(plan, lines=tuple(lines.values())), versions, forecasts, issued
 
 
-def edit_selections(store: Storage, plan: PlanRevision):
-    """Build an unsaved plan and return it with the equipment versions to recheck.
+def _describe(line):
+    """Use the same amounts and IT rationale in both schedule comparisons."""
+    if not line:
+        return "—"
+    return (f"{line.source_id} · {line.bucket.capitalize()} · {dollars(line.one_time_cents)} once"
+            f" · {dollars(line.recurring_cents)} recurring · {line.priority} · {line.reason}")
+
+
+def _review_carry(plan: PlanRevision, carry: CarryForward, changes) -> CarryForward:
+    """Offer each changed schedule once, including any linked reserve and purchase."""
+    selected = set()
+    with st.expander(f"Review changes from {carry.source_year}", icon=":material/compare_arrows:",
+                     expanded=True):
+        st.caption("Check the expenses to use in this preview. Saving replaces their entire "
+                   "schedule. Unchecked expenses keep their current values.")
+        for expense_id, current, incoming, conflict in changes:
+            action = "Remove" if not incoming else "Update" if current else "Add"
+            item_id = (incoming or current)[0].source_id
+            # A changed bill can invalidate a previous check even when the source
+            # plan itself has not been saved again.
+            token = sha256(repr(incoming).encode()).hexdigest()[:16]
+            key = f"carry_change_{plan.plan_id}_{plan.snapshot_id}_{expense_id}_{token}"
+            if st.checkbox(f"{action} {item_id} · {expense_id}", key=key):
+                selected.add(expense_id)
+            if conflict:
+                st.warning(f"IT also edited this expense in {plan.year}. Applying this change "
+                           "will replace those edits.")
+            old = {line.year: line for line in current}
+            new = {line.year: line for line in incoming}
+            st.table([{"Year": str(year), "In this plan": _describe(old.get(year)),
+                       f"From {carry.source_year}": _describe(new.get(year))}
+                      for year in sorted(old.keys() | new.keys())],
+                     hide_index=True, alt=f"Current and proposed schedules for {item_id}.")
+    return replace(carry, selected=frozenset(selected))
+
+
+def edit_selections(store: Storage, plan: PlanRevision, carry: CarryForward | None = None):
+    """Build an unsaved plan with the equipment and source data to recheck.
 
     If any scheduling choice is invalid, return None in place of the plan
     so a partially applied set of decisions cannot be saved.
     """
-    st.subheader("Revise selections")
+    st.subheader("Expenses and timing", icon=":material/tune:")
     st.caption("Fund puts the purchase in this year's planned total. Defer moves it to a later "
                "year. Reserve also includes it in this year's upper scenario. Billing dates stay fixed.")
-    plan, acquired = _include_registers(store, plan)
-    with st.expander("Equipment replacements", expanded=True):
-        plan, versions, forecasts, issued = _include_equipment(store, plan)
+    changes = list(carry.changes(plan.lines)) if carry else []
+    offered = {incoming for _, _, incoming, _ in changes}
+    if carry and changes:
+        carry = _review_carry(plan, carry, changes)
+        if carry.selected:
+            plan = replace(plan, lines=carry.apply(plan.lines))
+    plan, acquired = _include_registers(store, plan, offered)
+    with st.expander("Equipment replacements", expanded=True, icon=":material/devices:"):
+        plan, versions, forecasts, issued = _include_equipment(store, plan, offered)
     preview = plan
     valid = True
     expenses = {}
@@ -288,7 +336,6 @@ def edit_selections(store: Storage, plan: PlanRevision):
             expenses.setdefault(line.expense_id, []).append(line)
     for expense_id, lines in expenses.items():
         key = f"decision_{plan.snapshot_id}_{expense_id}"
-        choice, year, details = st.columns([3, 2, 4], vertical_alignment="center")
         purchases = [line for line in lines if line.has_purchase]
         actions: dict[str, Literal["forecast", "required", "planned", "defer", "reserve"] | None] = {
             "Keep schedule": None,
@@ -307,13 +354,11 @@ def edit_selections(store: Storage, plan: PlanRevision):
             if can_fund:
                 actions["Reserve"] = "reserve"
         label = f"{source_id} · {expense_id}"
-        action = actions[choice.selectbox(label, list(actions), key=key, disabled=len(actions) == 1)]
+        row = st.container(horizontal=True, vertical_alignment="center")
+        action = actions[row.selectbox(label, list(actions), key=key, disabled=len(actions) == 1, width=320)]
         schedule = " · ".join(f"{line.year} {line.bucket}" for line in lines)
         if forecast:
             schedule += f" · {forecast.date_source} {forecast.forecast_date}"
-        details.caption(schedule)
-        if not action:
-            continue
         target = None
         if action == "forecast":
             versions[source_id] = forecast.version
@@ -325,20 +370,23 @@ def edit_selections(store: Storage, plan: PlanRevision):
         elif action in ("defer", "reserve"):
             earliest = max(plan.year, issued.get(source_id, 0)) + 1
             default = next((line.year for line in purchases if line.year > plan.year), plan.year + 1)
-            target = year.number_input(f"Purchase year for {expense_id}", min_value=earliest,
-                                       max_value=9999, value=max(earliest, default), key=f"year_{key}")
+            target = row.number_input(f"Purchase year for {expense_id}", min_value=earliest,
+                                      max_value=9999, value=max(earliest, default), key=f"year_{key}", width=208)
+        row.caption(schedule)
+        if not action:
+            continue
         try:
             preview = revise_expense(preview, expense_id, action, target)
         except ValueError as error:
             st.error(f"{label} — {error}")
             valid = False
-    return (preview if valid else None), versions
+    return (preview if valid else None), versions, carry
 
 
-def save_revision(store: Storage, preview: PlanRevision, versions) -> None:
+def save_revision(store: Storage, preview: PlanRevision, versions, carry=None) -> None:
     """Save a draft or revision if the plan and selected equipment are still current."""
     try:
-        saved = store.save_revision(preview, expected_equipment=versions)
+        saved = store.save_revision(preview, expected_equipment=versions, carry=carry)
     except StaleRevisionError as error:
         st.warning(f"Nothing was saved. Refresh and review the latest revision. {error}")
     else:
@@ -392,12 +440,12 @@ def changed_submission(displayed: PlanRevision, latest: PlanRevision, proposed: 
 def show_finance_overview(plans: tuple[PlanRevision, ...], pending: list[str]) -> None:
     """Put pending years first and distinguish each current plan from earlier caps."""
     status = "Awaiting a cap for " + ", ".join(pending) if pending else "No requests awaiting a cap"
-    with st.expander(f"Finance overview · {status}", expanded=not pending):
+    with st.expander(f"Finance overview · {status}", expanded=not pending,
+                     icon=":material/account_balance:"):
         if pending:
             st.markdown("Choose a pending **Plan year** and open **Latest** to return a cap.")
         else:
-            st.markdown("**All caught up.** The cap form appears when IT submits a plan. "
-                        "Select **Refresh** to check for new requests.")
+            st.markdown("**All caught up.** Once IT submits a plan, select **Refresh** to review it and return a cap.")
         rows = []
         seen = set()
         for plan in plans:
@@ -418,8 +466,7 @@ def show_finance_overview(plans: tuple[PlanRevision, ...], pending: list[str]) -
             })
         st.dataframe(rows, hide_index=True,
                      alt="Pending requests, current planned costs, returned caps and balances by year.")
-        st.markdown("Select a year above to review its figures or download a CSV. "
-                    "**View history** appears when the year has more than one saved snapshot.")
+        st.markdown("Choose a **Plan year** to review or export. **View history** shows earlier snapshots when available.")
 
 
 def _compare(original: PlanRevision, summary: PlanSummary, plan: PlanRevision, label: str):
@@ -444,20 +491,14 @@ def _compare(original: PlanRevision, summary: PlanSummary, plan: PlanRevision, l
     def schedule(snapshot):
         return {(line.expense_id, line.year): line for line in snapshot.lines}
 
-    def describe(line):
-        if not line:
-            return "—"
-        return (f"{line.source_id} · {line.bucket.capitalize()} · {dollars(line.one_time_cents)} once"
-                f" · {dollars(line.recurring_cents)} recurring · {line.priority} · {line.reason}")
-
     old, new = schedule(original), schedule(plan)
     changes = []
     # Include removed years as well as new ones when a purchase moves.
     for key in sorted(old.keys() | new.keys()):
         if old.get(key) != new.get(key):
             expense, year = key
-            changes.append({"Expense": expense, "Year": str(year), start: describe(old.get(key)),
-                            label: describe(new.get(key))})
+            changes.append({"Expense": expense, "Year": str(year), start: _describe(old.get(key)),
+                            label: _describe(new.get(key))})
     if changes:
         st.table(changes, hide_index=True, alt="Expenses that changed, including IT priority and reason.")
     else:
@@ -468,24 +509,26 @@ def show_plan(plan: PlanRevision, *, editing: bool, superseded: bool = False) ->
     """Show annual figures first so decisions can sit directly beneath the totals."""
     summary = summarize_plan(plan.lines, plan.year, plan.cap_cents)
     if editing:
-        st.subheader("Unsaved preview", anchor="plan-actions")
+        st.subheader("Unsaved preview", anchor="plan-actions", icon=":material/preview:")
     if summary.unpriced_count:
         st.warning(f"Items with pending quotes: {summary.unpriced_count}. "
                    "Incomplete figures include known amounts only.")
-    required, planned, upper = st.columns(3)
-    required.metric("Required", _amount(summary, "required_cents"))
-    planned.metric("Planned", _amount(summary, "planned_cents"))
-    upper.metric("With contingencies", _amount(summary, "upper_cents"))
-    if plan.cap_cents is not None:
-        st.text(f"Balance after planned costs: {_amount(summary, 'balance_cents')}"
-                f"    |    Gap with contingencies: {_amount(summary, 'upper_gap_cents')}")
-        st.text(f"Required gap: {_amount(summary, 'required_gap_cents')}"
-                f"    |    Planned gap: {_amount(summary, 'planned_gap_cents')}")
-    st.text(f"Critical required: {_amount(summary, 'critical_required_cents')}")
+    amount_cards(
+        ("Required", _amount(summary, "required_cents")),
+        ("Planned", _amount(summary, "planned_cents")),
+        ("With contingencies", _amount(summary, "upper_cents")),
+    )
+    with st.container(gap="xsmall"):
+        if plan.cap_cents is not None:
+            st.text(f"Balance after planned costs: {_amount(summary, 'balance_cents')}"
+                    f"    |    Gap with contingencies: {_amount(summary, 'upper_gap_cents')}")
+            st.text(f"Required gap: {_amount(summary, 'required_gap_cents')}"
+                    f"    |    Planned gap: {_amount(summary, 'planned_gap_cents')}")
+        st.text(f"Critical required: {_amount(summary, 'critical_required_cents')}")
     # A superseded submission can no longer receive a cap or require action.
     issues = () if superseded else unresolved_critical(plan, summary)
     if issues:
-        st.warning("Unresolved Critical work\n\n" + "\n\n".join(issues))
+        st.warning("\n\n".join(issues), title="Unresolved Critical work", icon=":material/warning:")
     return summary
 
 

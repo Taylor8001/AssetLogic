@@ -1,10 +1,12 @@
 # AssetLogic | Taylor's development handoff
 
-**December 14, 2026 · Independent candidate · Due December 15 at 9:30 a.m. Central**
+**December 15, 2026 · Independent candidate · Due December 15 at 9:30 a.m. Central**
 
-**P0–P5 implemented.** Taylor’s checkout is on `main` at `0839a0d` with local changes. The [T7 display fixes](#2026-12-14--taylors-build--t7-display-fixes) and their tests are in the working tree. **109 tests passed** in 33.625 seconds on disposable data. T1–T6 passed automated checks. Taylor verified the handoff, downloads and offline restart in stages. A complete offline run is still open.
+**P0–P5 implemented.** **129 tests passed** on disposable data, including T1–T6. Taylor verified the handoff, downloads and offline restart in stages. A complete offline run is still open.
 
-Taylor uses GPT/Codex for implementation and Claude Code for polish. Both partners build the full application independently. Follow [AGENTS.md](../../AGENTS.md) and [REQUIREMENTS.md](REQUIREMENTS.md). Taylor handles Git and selects each task. Check `git status -sb` before resuming and preserve local edits.
+**Tested worktrees on December 15.** Taylor’s `AssetLogic` worktree was on `Mine` with base commit `33c86b1` plus uncommitted [equipment changes](#2026-12-14--taylors-build--equipment-overview-and-lifespans), [renewal and planning changes](#2026-12-15--taylors-build--renewals-and-carry-forward) and [visual polish](#2026-12-15--taylors-build--visual-polish). The partner’s `AssetLogic.worktrees/origin-Partners` was clean on `Partners` at `a774b22`. Only Taylor’s working copy was tested in this run.
+
+Taylor uses GPT/Codex for implementation and Claude Code for polish. Both partners build the full application independently. Follow [AGENTS.md](../../AGENTS.md) and [REQUIREMENTS.md](REQUIREMENTS.md). Taylor handles Git and selects each task. On resume, verify the current branch and commit with `git worktree list` and local edits with `git status -sb`. Preserve local edits.
 
 ### Run and verify on Windows
 
@@ -43,13 +45,14 @@ Automated checks also covered [queue navigation](../evidence/P3-priority-queue.m
 - [Storage](../../storage.py) owns SQLite. Use parameterized SQL, short transactions and explicit saves. Reject stale edits with `StaleRevisionError`. Stable item IDs link `items`, `item_history`, dated [reviews](../../views/reviews.py) and expense sources. Latest review date wins, then insertion order. Subscription terms and requests follow item revisions. `acquisition_links` connects each issued record to its approved request.
 - [Planning](../../planning.py) defines `Item`, `Review`, `Expense` and `PlanRevision`. **Only a successful Finance return increments the revision for that year.** The SQLite `revision` joining `plan_revisions` to `plan_lines` is the internal `snapshot_id`. For PLAN-2027, returned snapshot 2 and revised snapshot 3 both display revision 2. Preserve prior submissions. IT corrections append snapshots. Finance checks the displayed submission under the write lock.
 - Both views and [plan CSV](../../plan_csv.py) use `summarize_plan` with integer cents. Critical required is part of required, which is part of planned. Add contingencies only to the upper total. Keep gaps separate. [Lifecycle](../../lifecycle.py) separates policy, IT dates and coverage. [Queue](../../dashboard.py) orders by IT priority then deadline. [Equipment CSV](../../equipment_csv.py) is add-only.
-- [Subscriptions](../../subscriptions.py) apply confirmed terms by billing date. [Purchases](../../purchases.py) charge once per order plus one service fee per due period. Issued equipment and linked services must never duplicate those costs. A cap does not authorize acquisition.
+- [Subscriptions](../../subscriptions.py) use confirmed agreements in effective-date order. A pending renewal leaves the previous terms in force. [Purchases](../../purchases.py) charge once per order plus one service fee per due period. Issued equipment and linked services must never duplicate those costs. A cap does not authorize acquisition.
+- `plan_revisions.carry_baseline` stores the source plan and last accepted schedules. IT reviews additions, changes and removals by expense. Saving rechecks the source and live charges and appends a snapshot. Keep linked reserves and purchases together.
 
 ### Outstanding checks and limitations
 
 - **Human checks.** Rehearse the entire handoff through both downloads while disconnected, including a nonblank reason. Taylor left it blank in T7. Recheck the corrected year label and chart tooltip. Test File Explorer launch, layout on the presentation screen and restore with a disposable recovery copy. Human walkthroughs of T1–T6 remain separate from automation.
-- **Limits.** Carry-forward copies costs once. Review them if the source changes. Named-seat subscriptions allow one confirmed decision per item. [Backup and restore](../../backup.py) replaces the destination and creates a recovery copy in the adjacent `backups/` folder. Backups are unencrypted. There is no automatic merge or synchronization.
-- **Next when both candidates are ready.** Use [prompt 21](../prompts/DEVELOPMENT_PROMPTS.md#21-compare-both-worktrees). Taylor prepares a second branch and worktree for the partner’s files. Verify both paths, branches, commits and edits. Isolate environments, databases, ports and exports. Compare equivalent T1–T7 inputs before selecting a base.
+- **Limits.** Carry-forward updates require IT selection and save. For older databases, a populated opening draft uses the nearest earlier year as its inferred source. Empty legacy drafts stay independent because their original selection is unknown. [Backup and restore](../../backup.py) replaces the destination and creates a recovery copy in the adjacent `backups/` folder. Backups are unencrypted. There is no automatic merge or synchronization.
+- **Worktrees.** Both candidates are available. Recheck both paths, branches, commits and edits before any further comparison. Keep environments, databases, ports and exports separate. Confirm the team's integration target before starting P6.
 - **Worth comparing.** Prioritize reliable offline startup and data integrity. Compare queue navigation and review history, replacement forecasts, seat savings, acquisition links, revision clarity, stale-save handling, CSV reconciliation and recovery. Weigh usability, integration risk and how easily the team can explain the code.
 - **P6 and submission.** After integration, repeat T1–T7 on the final build, verify a clean install and signed-out public download, then prepare final evidence, memos, individual contribution notes and the presentation. See [CAPSTONE.md](CAPSTONE.md).
 
@@ -246,6 +249,26 @@ Added [Launch AssetLogic.bat](../../Launch%20AssetLogic.bat) and updated the REA
 - **Regression checks.** [Year selector](../../tests/test_plan_years.py) and [chart](../../tests/test_dashboard.py) checks failed before the fixes and passed afterward. All 109 tests passed in 33.625s on disposable data. Type checks passed for all four edited Python files. The local Streamlit API confirmed the 2028 request stayed pending during the 2027 return, year switching worked and IT saw the nonblank Finance reason.
 - **Manual status.** Taylor’s rehearsal above predates these fixes. No additional manual or disconnected run was claimed.
 
+### 2026-12-14 | Taylor's build | Equipment overview and lifespans
+
+- Taylor selected these improvements for `AssetLogic` (`Mine` at `33c86b1`). Codex implemented them locally. The comparison worktree `AssetLogic.worktrees/origin-Partners` (`Partners` at `a774b22`) stayed untouched. No partner code was copied.
+- [Inventory](../../inventory.py) groups all active equipment below the existing queue and chart. Five clickable cards open matching devices independently of queue filters. The active and retired registers sort by ID, name, age, purchase price or replacement date. No new notifications, future price projections or departmental spending reports.
+- Optional `items.lifespan_years` accepts 1–100 whole years. Blank uses the category default. IT’s planned date takes precedence. Existing databases upgrade in place. Earlier equipment CSVs and backups remain readable.
+- **Automated checks.** All 121 tests passed, including [navigation and sorting](../../tests/test_inventory.py), [form and history](../../tests/test_lifespan_form.py), [migration, CSV, restore and undo](../../tests/test_lifespan_storage.py) and [plan snapshots](../../tests/test_equipment_plan.py). Headless Edge on localhost showed all five cards at two window sizes. Missing quotes opened SW-001 and Back restored the group. A desktop bought on 2024-02-29 gave 2030-02-28 at six years and 2029-02-28 after clearing the field.
+- **Human review pending.** Check the new section and register on the presentation screen during the offline rehearsal.
+
+### 2026-12-15 | Taylor's build | Renewals and carry-forward
+
+- Codex updated the handoff with verified worktree paths, branches, base commits and local changes. Added **Start next renewal**, **Restart subscription** and **Previous agreements** to named-seat subscriptions. Linked annual plans now show a selective comparison with their source year and flag conflicting local edits. [README](../../README.md) covers both workflows.
+- **Automated checks.** 129 tests passed in 47.409 seconds on temporary databases. [Subscription tests](../../tests/test_subscriptions.py) kept the $3,000 annual bill until the confirmed $2,500 renewal took effect and checked monthly cancellation and restart. [Plan tests](../../tests/test_plan_years.py) removed L1 from 2028 after funding it in 2027, preserved the 2028 cap and original CSV, and covered partial updates, conflicting edits, stale saves, live bills, duplicate prevention and legacy data. [Backup checks](../../tests/test_backup.py) rejected a malformed carry-forward schedule.
+- **Human review pending.** Exercise both new workflows during the next offline rehearsal. No new manual results were recorded.
+
+### 2026-12-15 | Taylor's build | Visual polish
+
+- Codex refined the [light and dark themes](../../.streamlit/config.toml), navigation, queue, forms and backup panels. Plans, subscriptions and purchases share [amount cards](../../views/summary.py). Workflows, calculations, storage and dependencies stayed unchanged.
+- **Automated checks.** All 129 tests passed in 48.910 seconds on disposable data. UI type checks passed. The local Streamlit API opened all six IT views and Finance. IT saw the $2,500 return, reason, $500 balance and $700 upper gap after Refresh. Headless Edge checks covered both themes, the Finance form and a missing-quote preview. Some queue IDs and dates wrap at laptop widths.
+- **Human review pending.** Check the final layout on the presentation screen during the full offline rehearsal.
+
 ## Integration decisions
 
 At comparison time, record each worktree's folder, branch, commit and local changes. Include the partner's original repository revision if known. Record the chosen base, reasons and integration target here when selected. On resume, verify these against `git worktree list` and each folder's status. Keep candidate evidence separate from release results.
@@ -258,7 +281,7 @@ For each feature transfer, record the source snapshot, relevant behavior, affect
 
 ## Verification log
 
-The December 13 suite passed 93 tests in 25.291s, including six backup checks. See the [December 14 verification](#2026-12-14--taylors-build--prompt-18-verification) for the automated browser results and the [usability checks](#2026-12-14--taylors-build--usability-and-navigation) for the latest suite run.
+The December 13 suite passed 93 tests in 25.291s, including six backup checks. See the [December 14 verification](#2026-12-14--taylors-build--prompt-18-verification) for the earlier browser results and the [equipment overview checks](#2026-12-14--taylors-build--equipment-overview-and-lifespans) for the latest suite run.
 
 | Check | Actual outcome | Evidence or issue | Fix and retest |
 |---|---|---|---|

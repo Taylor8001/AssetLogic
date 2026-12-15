@@ -47,6 +47,10 @@ Search by ID or name and filter by type, department, status or priority. The fiv
 
 The queue sorts by priority and then earliest deadline, with undated work last at each level. An earlier outstanding subscription notice takes precedence over a later IT deadline. The price flag uses current register values, including the equipment replacement estimate. Retired devices, declined or acquired requests and effective cancellations leave the queue.
 
+Scroll below the queue to **Equipment overview**. Its five cards cover all active equipment, even when the queue is filtered. Choose a card to list matching devices, then **Open device** to inspect one. **Back to equipment overview** returns to the same group. Select the card again to close it.
+
+**Replacement due** includes overdue replacements and those due through day 60. **Warranty expiring** covers today through day 60. **Support expired** counts support that ended before today. **Missing quotes** counts blank replacement estimates. A device can appear on multiple cards.
+
 ### Choose a year or start a plan
 
 Use **Plan year** in **IT → Annual plan** or **Finance**. IT starts with the current or nearest available year. Finance sees submitted plans only. Each role remembers its last year in this session. A new IT submission directs Finance to the submitted year. Look for **Awaiting cap** to find pending requests. Switching years opens the latest saved plan.
@@ -55,7 +59,9 @@ Use **Plan year** in **IT → Annual plan** or **Finance**. IT starts with the c
 2. Choose whether to carry forward scheduled costs from the latest saved plan of the nearest earlier year. Uncheck the option to start empty. Select **Create [year] draft**.
 3. Turn on **Edit draft** to include reviewed expenses or change the schedule. Choose **Save draft**. When ready, submit the saved plan. Finance can then refresh, select the year and return a new cap. Drafts are visible only in the IT view.
 
-For example, starting 2028 from the untouched 2027 demo brings over the $1,200 laptop once. The $2,000 router, 2027 contingency and Finance cap stay in 2027. Previously selected subscriptions and order services use their scheduled bills for the new year. Carry-forward runs once when the draft is created. Later edits to another year do not rewrite it.
+For example, starting 2028 from the untouched 2027 demo brings over the $1,200 laptop once. The $2,000 router, 2027 contingency and Finance cap stay in 2027. Previously selected subscriptions and order services use their scheduled bills for the new year.
+
+If IT later funds the laptop in 2027, open 2028 and select **Refresh**. Open **Edit draft**, **Edit submission** or **Revise selections**, depending on the plan's status. Under **Review changes from 2027**, compare the schedules and check **Remove LAP-001 · L1**. Verify the new total before saving. Each checked expense includes all its linked years. The editor flags expenses also changed in 2028. Unchecked changes remain available for review. A plan created with carry-forward off stays independent.
 
 ### Plan submission and Finance return
 
@@ -89,7 +95,7 @@ For a separate fully funded example, use a $3,200 cap in step 2 on a fresh demo.
 ### Plan equipment replacements
 
 1. In **IT → Equipment**, save a device and add an IT review. Enter an estimated replacement cost or leave it blank for a pending quote. A confirmed zero is valid.
-2. Open **Annual plan → Revise selections → Equipment replacements**. Check **Include** for the device. The preview uses the latest review, replacement estimate and IT planned date. Without an IT date, it labels the category policy fallback. If neither date exists, the register needs more detail.
+2. Open **Annual plan → Revise selections → Equipment replacements**. Check **Include** for the device. The preview uses the latest review, replacement estimate and IT planned date. Without an IT date, it labels the lifespan-based recommendation as **Policy fallback**. If neither date exists, the register needs more detail.
 3. New replacements start as planned in the forecast year. An overdue forecast is offered in the current plan year. Future costs stay outside the annual totals unless IT explicitly funds or reserves them. Choose a classification or schedule, check the preview, then **Save changes**.
 4. For a changed estimate or review, choose **Update** to refresh the existing expense. To follow a changed register year, select **Use IT plan** or **Use Policy fallback** in the schedule. IT can also remove a retired device's replacement. Earlier snapshots stay available.
 
@@ -109,11 +115,15 @@ For development, see the [shared agent guide](AGENTS.md), [product requirements]
 
 Choose **IT → Equipment → Add device**. Enter a unique device ID and name. The lifecycle status starts at Active. Use YYYY-MM-DD dates and USD amounts. Unknown dates and costs can stay blank. Enter zero for a confirmed zero price.
 
+Set **Expected lifespan (years)** to 1–100 whole years from purchase, or leave it blank for the category default. You can change or clear it later. An explicit IT replacement date still takes priority. A change to the register leaves saved plans intact.
+
+In **Active** or **Retired**, **Sort inventory by** orders both the device picker and the inventory table by ID, name, age, purchase price or replacement date. Your open device stays selected. Unknown values sort last.
+
 Under **Active**, choose a device by ID or name, expand **Edit device** and choose **Save changes**. The ID stays fixed. To retire the saved record, expand **Retire device**, check the named device and confirm. Open **Retired** to inspect its saved details, **Device history** and existing IT reviews. Retirement keeps the ID reserved and preserves previous plan submissions.
 
 ### Equipment CSV
 
-Open **IT → Equipment → CSV import & export**. Download the [example template](sample_data/equipment_template.csv) or export active equipment. Both use the same 15 column names. Save as comma-separated UTF-8 with a header row. Include every column once, in any order.
+Open **IT → Equipment → CSV import & export**. Download the [example template](sample_data/equipment_template.csv) or export active equipment. Both use the same 16 column names. Save as comma-separated UTF-8 with a header row. Include every column once, in any order. Older 15-column files without `lifespan_years` still import.
 
 | Columns | Values |
 | --- | --- |
@@ -121,12 +131,13 @@ Open **IT → Equipment → CSV import & export**. Download the [example templat
 | `category`, `vendor`, `location`, `department`, `responsible_person`, `condition` | Optional text. Quote fields containing commas. |
 | `purchase_date`, `warranty_end`, `support_end`, `planned_replacement_date` | YYYY-MM-DD or blank |
 | `purchase_price_usd`, `replacement_cost_usd` | Nonnegative USD amounts with up to two decimals. Blank means unknown. A confirmed zero exports as `0.00`. |
+| `lifespan_years` | Whole years from 1 to 100, or blank for the category default. |
 
 Upload a file to preview the rows. Row 1 is the header. Correct all flagged rows and upload again. **Import all devices** saves the whole batch together. An error leaves the inventory unchanged. To edit existing IDs, use **Active**. The export contains active equipment only and omits reviews and history.
 
 ### Lifecycle dates
 
-The saved record shows age in completed years, the policy recommendation, IT's planned date and the date used for forecasting. IT's date takes precedence. If it is blank, the forecast labels the policy date as a fallback. A missing purchase date or unmapped category leaves the recommendation unknown.
+The saved record shows age in completed years, the policy recommendation, IT's planned date and the replacement date used in planning. The recommendation adds the device lifespan to the purchase date. It stays unknown if the purchase date is missing or if neither the device nor its category has a lifespan.
 
 The [demo policy](lifecycle.py) uses three years for Laptop and Tablet and five for Desktop, Router, Switch and Server. Category names ignore capitalization. February 29 anniversaries fall on February 28 in non-leap years.
 
@@ -157,12 +168,13 @@ Software and service orders issue one linked record in **Subscriptions**. Orders
 
 1. Open **IT → Subscriptions** and add an ID and product name. Enter vendor, department, purchased and active seats, the inclusive usage window, and the per-seat rate for annual or monthly billing.
 2. Select **Renew** to keep the seat count, **Reduce** to propose fewer seats, or **Cancel** for zero. Enter the notice deadline before renewal. A blank effective date uses the renewal date. Choose **Save proposal** to review the savings.
-3. Use **Edit proposal** to make changes, then save or cancel your edits. Check the saved seat count, effective date and annualized cost. Tick the confirmation box and choose **Confirm saved terms** to lock the agreement. This demo models one confirmed change per subscription. **Evaluate as of** previews the effective seat count. **Billing schedule** shows due dates. Monthly bills use the renewal day or the last day of shorter months. Changes affect bills due on or after the effective date, with no partial-period credits.
+3. Use **Edit proposal** to make changes, then save or cancel your edits. Check the saved seat count, effective date and annualized cost. Tick the confirmation box and choose **Confirm saved terms**. **Evaluate as of** previews the effective seat count. **Billing schedule** shows due dates. Monthly bills use the renewal day or the last day of shorter months. Changes affect bills due on or after the effective date, with no partial-period credits.
 4. Add a dated IT review for the priority and technical reason. In **Annual plan → Revise selections**, check **Include** or **Update** for the subscription and save the changes. Only scheduled charges enter the plan. The [T4 example](docs/evidence/T4-subscriptions.md) shows the difference between annual savings and the transition year's bills.
+5. At the next decision, choose **Start next renewal** on the same subscription. The last confirmed seat count carries over. Enter fresh usage, review the rate and billing period, and enter later renewal and effective dates. Save, then confirm when ready. After cancellation, use **Restart subscription** with **Renew** and a positive seat count. **Previous agreements** keeps confirmed terms available. Earlier bills retain their original rates.
 
 ## Two independent builds
 
-Taylor builds P0–P5 with Codex and uses Claude Code for polishing. Each partner develops in a separate repository. Taylor will bring the partner's project files into a new branch and open both builds side by side in [Git worktrees](docs/prompts/DEVELOPMENT_PROMPTS.md#21-compare-both-worktrees). The team will compare T1–T7 with isolated data, choose a base and integrate selected features for one P6 release.
+Taylor builds P0–P5 with Codex and uses Claude Code for polishing. Each partner develops in a separate repository. The two candidates are available in separate [Git worktrees](docs/prompts/DEVELOPMENT_PROMPTS.md#21-compare-both-worktrees) for comparison with isolated data. The team will choose a base and integrate selected features for one P6 release.
 
 ## Project layout
 

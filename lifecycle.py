@@ -8,7 +8,7 @@ from planning import Expense, Item, PlanRevision, Review
 
 
 WARNING_DAYS = 60
-# Demo policy in calendar years. An unlisted category has no recommendation.
+# Default lifespans in calendar years, used unless IT specifies one for a device.
 LIFESPAN_YEARS = {
     "laptop": 3,
     "tablet": 3,
@@ -63,11 +63,14 @@ def evaluate_lifecycle(item: Item, as_of: date) -> Lifecycle:
     """Evaluate completed years of age and coverage on the supplied date.
 
     A future or missing purchase date leaves age unknown. Policy requires
-    a purchase date and a mapped category. IT priority comes from reviews.
+    a purchase date and a lifespan, either entered by IT or supplied by
+    the category default. IT priority comes from reviews.
     """
     age = None
     policy = None
-    years = LIFESPAN_YEARS.get(item.category.strip().casefold())
+    years = item.lifespan_years
+    if years is None:
+        years = LIFESPAN_YEARS.get(item.category.strip().casefold())
     if item.purchase_date:
         purchased = date.fromisoformat(item.purchase_date)
         if purchased <= as_of:
@@ -118,7 +121,7 @@ def plan_replacement(plan: PlanRevision, item: Item, review: Review | None,
         raise ValueError("Add an IT review before planning.")
     forecast = evaluate_lifecycle(item, as_of)
     if not forecast.forecast_date:
-        raise ValueError("Set a planned date or supply a purchase date and supported category.")
+        raise ValueError("Set a planned date, or enter a purchase date and choose a lifespan or supported category.")
     year = max(plan.year, date.fromisoformat(forecast.forecast_date).year)
     if acquired_year and year <= acquired_year:
         raise ValueError(f"The order covers acquisition in {acquired_year}. Set a later replacement date.")

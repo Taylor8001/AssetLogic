@@ -102,6 +102,18 @@ class EquipmentPlanningTests(unittest.TestCase):
         self.assertEqual(updated.lines, (*self.original.lines, replace(future.lines[-1], year=2027)))
         self.assertEqual(self.store.get_plan("PLAN-2027", 2), future)
 
+    def test_custom_lifespan_changes_the_suggestion_only_until_it_saves(self):
+        tablet = self.store.get_item("TAB-008")
+        self.store.save_item(replace(tablet, lifespan_years=4))
+        app = self.edit()
+        choice = app.checkbox(key="include_1_TAB-008_2_DOCK-01")
+        self.assertIn("Policy fallback 2030-03-02", choice.label)
+        choice.check().run()
+        self.assertEqual(self.store.get_plan("PLAN-2027"), self.original)
+        updated = self.save(app)
+        self.assertEqual((updated.lines[-1].year, updated.lines[-1].one_time_cents), (2030, 48_000))
+        self.assertEqual(self.store.get_plan("PLAN-2027", 1), self.original)
+
     def test_linked_laptop_and_confirmed_zero(self):
         laptop = self.store.get_item("LAP-001")
         self.store.save_item(replace(laptop, replacement_cost_cents=0))

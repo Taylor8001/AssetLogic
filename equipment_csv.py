@@ -6,13 +6,14 @@ from dataclasses import dataclass, field
 from io import StringIO
 
 from money import parse_dollars
-from planning import Item, validate_date
+from planning import LIFESPAN_ERROR, Item, validate_date, validate_lifespan
 
 
 HEADERS = (
     "item_id", "name", "category", "vendor", "location", "department",
     "responsible_person", "purchase_date", "purchase_price_usd", "replacement_cost_usd",
     "condition", "lifecycle_status", "warranty_end", "support_end", "planned_replacement_date",
+    "lifespan_years",
 )
 DATE_FIELDS = ("purchase_date", "warranty_end", "support_end", "planned_replacement_date")
 PRICE_FIELDS = {"purchase_price_usd": "purchase_price_cents",
@@ -59,6 +60,14 @@ def _validate_row(batch, row_number, row, seen):
         batch.error(row_number, "lifecycle_status", "Import active equipment only.")
 
     values = row.copy()
+    years = row.get("lifespan_years", "")
+    try:
+        if years and not years.isdecimal():
+            raise ValueError
+        values["lifespan_years"] = int(years) if years else None
+        validate_lifespan(values["lifespan_years"])
+    except ValueError:
+        batch.error(row_number, "lifespan_years", LIFESPAN_ERROR)
     for key in DATE_FIELDS:
         values[key] = row[key] or None
         if row[key]:
@@ -83,8 +92,8 @@ def _validate_row(batch, row_number, row, seen):
 def parse_equipment_csv(content: bytes) -> EquipmentBatch:
     """Parse UTF-8 equipment CSV bytes without reading or changing the database.
 
-    The header must contain each template field once, in any order. Report
-    decoding, structure and value problems in the batch. Storage separately
+    Accept either the current template or earlier exports without lifespan_years.
+    Other columns are required exactly once, in any order. Storage separately
     checks IDs against saved records before accepting the batch.
     """
     batch = EquipmentBatch()
@@ -97,7 +106,8 @@ def parse_equipment_csv(content: bytes) -> EquipmentBatch:
     reader = csv.reader(StringIO(text, newline=""), strict=True)
     try:
         headers = [name.strip() for name in next(reader, [])]
-        if len(headers) != len(HEADERS) or set(headers) != set(HEADERS):
+        columns = set(headers)
+        if len(headers) != len(columns) or columns not in (set(HEADERS), set(HEADERS) - {"lifespan_years"}):
             batch.error(1, "header", "Include each template column exactly once and no extra columns.")
             return batch
         seen = {}

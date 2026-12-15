@@ -1,7 +1,9 @@
 """Independent annual drafts, selection, billing schedules and Finance history."""
 
 import os
+import sqlite3
 import unittest
+from contextlib import closing
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
@@ -11,6 +13,7 @@ from unittest.mock import patch
 import streamlit as st
 from streamlit.testing.v1 import AppTest
 
+from plan_csv import export_plan_csv
 from planning import Item, Review, revise_expense, summarize_plan
 from purchases import PurchaseRequest
 from storage import StaleRevisionError, Storage
@@ -200,6 +203,132 @@ class PlanYearTests(unittest.TestCase):
         with self.assertRaises(StaleRevisionError):
             self.store.save_plan(replace(saved, snapshot_id=3, year=2029))
         self.assertEqual(self.store.get_plan("PLAN-2028"), saved)
+
+    def test_it_reviews_removal_before_saving_under_existing_cap(self):
+        """Funding L1 in 2027 must not silently change the 2028 Finance decision."""
+        store = self.store
+        submitted = store.submit_plan(store.create_plan(2028))
+        store.return_cap(submitted, 150_000, "2028 limit")
+        returned = require_record(store.get_plan("PLAN-2028"))
+        exported = export_plan_csv(returned)
+        it = self.open()
+        self.select(it, 2028)
+        store.save_revision(revise_expense(self.original, "L1", "planned"))
+        it.button(key="refresh").click().run()
+        self.assertTrue(any("carried from 2027" in info.value for info in it.info))
+        self.assertEqual(it.metric[1].value, "$1,200.00")
+        it.toggle(key="revise_2").set_value(True).run()
+        remove = next(c for c in it.checkbox if c.key.startswith("carry_change_"))
+        self.assertIn("Remove LAP-001", remove.label)
+        self.assertFalse(remove.value)
+        remove.check().run()
+        self.assertEqual(it.metric[1].value, "$0.00")
+        self.assertEqual(store.get_plan("PLAN-2028"), returned)
+        it.button(key="save_revision").click().run()
+        self.assertFalse(it.exception)
+        reopened = Storage()
+        current = require_record(reopened.get_plan("PLAN-2028"))
+        self.assertEqual((current.revision, current.state, current.cap_cents, current.cap_reason),
+                         (1, "revised", 150_000, "2028 limit"))
+        self.assertEqual(current.lines, ())
+        self.assertEqual(export_plan_csv(reopened.get_plan("PLAN-2028", 2)), exported)
+        self.assertNotEqual(export_plan_csv(current), exported)
+        self.assertFalse(list(reopened.carry_review(current).changes(current.lines)))
+        finance = self.open(finance=True)
+        self.select(finance, 2028)
+        self.assertEqual(finance.metric[1].value, "$0.00")
+        self.assertFalse(any(c.key.startswith("carry_change_") for c in finance.checkbox))
+
+    def test_partial_carry_conflict_and_stale_source(self):
+        store = self.store
+        draft = store.create_plan(2028)
+        local = store.save_revision(revise_expense(draft, "L1", "required"))
+        revised = revise_expense(self.original, "R1", "defer", 2028)
+        upstream = store.save_revision(revise_expense(revised, "L1", "defer", 2029))
+        review = store.carry_review(local)
+        self.assertEqual([(key, conflict) for key, _, _, conflict in review.changes(local.lines)],
+                         [("L1", True), ("R1", False)])
+        selected = replace(review, selected=frozenset({"R1"}))
+        preview = replace(local, lines=selected.apply(local.lines))
+        store.save_revision(revise_expense(upstream, "L1", "defer", 2030))
+        with self.assertRaises(StaleRevisionError):
+            store.save_revision(preview, carry=selected)
+        self.assertEqual(store.get_plan("PLAN-2028"), local)
+        latest = replace(store.carry_review(local), selected=frozenset({"R1"}))
+        saved = store.save_revision(replace(local, lines=latest.apply(local.lines)), carry=latest)
+        self.assertEqual(saved.lines[0], local.lines[0])
+        self.assertEqual([line.expense_id for line in saved.lines], ["L1", "R1"])
+        remaining = list(Storage().carry_review(saved).changes(saved.lines))
+        self.assertEqual([(key, new[0].year, conflict) for key, _, new, conflict in remaining],
+                         [("L1", 2030, True)])
+
+    def test_changed_subscription_bill_without_source_plan_edit(self):
+        store = self.store
+        terms = store.get_subscription("LIC-210")
+        bill = terms.expense(2027, store.list_reviews("LIC-210")[-1])
+        source = store.save_revision(replace(self.original, lines=(*self.original.lines, bill)))
+        draft = store.create_plan(2028)
+        store.save_subscription(store.get_item("LIC-210"), replace(terms, confirmed=True))
+        review = store.carry_review(draft)
+        [(key, old, new, conflict)] = list(review.changes(draft.lines))
+        self.assertEqual((key, old[0].recurring_cents, new[0].recurring_cents, conflict),
+                         ("SUB:LIC-210", 600_000, 300_000, False))
+        it = self.open()
+        self.select(it, 2028)
+        it.toggle(key="revise_1").set_value(True).run()
+        [update] = [c for c in it.checkbox if "LIC-210" in c.label]
+        self.assertTrue(update.key.startswith("carry_change_"))
+        update.check().run()
+        self.assertEqual(it.metric[1].value, "$4,200.00")
+        it.button(key="save_revision").click().run()
+        self.assertFalse(it.exception)
+        saved = require_record(store.get_plan(draft.plan_id))
+        self.assertEqual(summarize_plan(saved.lines, 2028).planned_cents, 420_000)
+        self.assertEqual(store.get_plan("PLAN-2027"), source)
+        self.assertFalse(list(store.carry_review(saved).changes(saved.lines)))
+
+    def test_empty_linked_draft_keeps_source_and_independent_year_stays_empty(self):
+        draft = self.store.create_plan(2030)
+        self.assertFalse(draft.lines)
+        separate = self.store.create_plan(2028, carry_forward=False)
+        self.store.save_revision(revise_expense(self.original, "L1", "defer", 2030))
+        self.assertIsNone(self.store.carry_review(separate))
+        review = self.store.carry_review(draft)
+        self.assertEqual(review.source_year, 2027)
+        self.assertEqual([key for key, *_ in review.changes(draft.lines)], ["L1"])
+
+    def test_register_replacement_and_carried_purchase_cannot_double_count(self):
+        source = self.store.save_revision(revise_expense(self.original, "L1", "planned"))
+        draft = self.store.create_plan(2028)
+        laptop = replace(self.original.lines[-1], expense_id="EQ:LAP-001", one_time_cents=110_000)
+        current = self.store.save_revision(replace(draft, lines=(laptop,)))
+        self.store.save_revision(revise_expense(source, "L1", "defer", 2028))
+        review = self.store.carry_review(current)
+        [(key, old, new, conflict)] = list(review.changes(current.lines))
+        self.assertTrue(conflict)
+        self.assertEqual((old[0].one_time_cents, new[0].one_time_cents), (110_000, 120_000))
+        selected = replace(review, selected=frozenset({key}))
+        saved = self.store.save_revision(replace(current, lines=selected.apply(current.lines)),
+                                         carry=selected)
+        self.assertEqual(len(saved.lines), 1)
+        self.assertEqual(saved.lines[0].expense_id, "EQ:LAP-001")
+        self.assertFalse(list(self.store.carry_review(saved).changes(saved.lines)))
+
+    def test_older_backup_and_database_preserve_existing_drafts(self):
+        draft = self.store.create_plan(2028)
+        empty = self.store.create_plan(2029, carry_forward=False)
+        old_path = self.store.path.with_name("earlier.sqlite3")
+        old_path.write_bytes(self.store.create_backup())
+        with closing(sqlite3.connect(old_path)) as db, db:
+            db.execute("ALTER TABLE plan_revisions DROP COLUMN carry_baseline")
+        upload = old_path.read_bytes()
+        self.store.restore_backup(upload, self.store.preview_backup(upload))
+        for store in (self.store, Storage(old_path)):
+            self.assertEqual(store.get_plan(draft.plan_id), draft)
+            self.assertIsNone(store.carry_review(empty))
+            store.save_revision(revise_expense(self.original, "L1", "planned"))
+            self.assertEqual([key for key, *_ in store.carry_review(draft).changes(draft.lines)],
+                             ["L1"])
 
     def test_deferred_request_survives_opening_draft_editor(self):
         device = self.store.add_item(Item("K1", "Kiosk", department="Sales", record_type="request"))

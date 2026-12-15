@@ -8,6 +8,14 @@ from typing import Literal
 
 RECORD_TYPES = ("equipment", "subscription", "request")
 PRIORITIES = ("Critical", "Severe", "High", "Medium", "Low")
+MAX_LIFESPAN_YEARS = 100
+LIFESPAN_ERROR = f"Enter a lifespan of 1 to {MAX_LIFESPAN_YEARS} whole years or leave it blank."
+
+
+def validate_lifespan(years: int | None) -> None:
+    """A blank override follows the category policy, even if that policy changes."""
+    if years is not None and (type(years) is not int or not 1 <= years <= MAX_LIFESPAN_YEARS):
+        raise ValueError(LIFESPAN_ERROR)
 
 
 def validate_date(value: str, label: str) -> None:
@@ -45,10 +53,14 @@ class Item:
     planned_replacement_date: str | None = None
     revision: int = 1
     record_type: str = "equipment"
+    lifespan_years: int | None = None
 
     def __post_init__(self):
         if self.record_type not in RECORD_TYPES:
             raise ValueError("Unknown record type.")
+        if self.lifespan_years is not None and self.record_type != "equipment":
+            raise ValueError("Only equipment can have an expected lifespan.")
+        validate_lifespan(self.lifespan_years)
         if not self.item_id.strip() or not self.name.strip():
             raise ValueError("Record ID and name are required.")
         if self.item_id != self.item_id.strip():
@@ -128,6 +140,44 @@ class Expense:
         if self.expense_id == f"SUB:{self.source_id}" and self.one_time_cents == 0:
             return False
         return self.one_time_cents != 0 or self.recurring_cents == 0
+
+
+def _schedules(lines: tuple[Expense, ...]) -> dict[str, tuple[Expense, ...]]:
+    """Group a purchase and any linked reserve by expense, in year order."""
+    result = {}
+    for line in sorted(lines, key=lambda entry: entry.year):
+        result.setdefault(line.expense_id, []).append(line)
+    return {key: tuple(group) for key, group in result.items()}
+
+
+@dataclass(frozen=True)
+class CarryForward:
+    """Compare the last accepted source schedule with the latest eligible costs.
+
+    Each selection replaces a whole expense across years. Other expenses and
+    the destination plan's Finance decision stay independent.
+    """
+
+    source_id: str
+    source_year: int
+    source_snapshot: int
+    baseline: tuple[Expense, ...]
+    incoming: tuple[Expense, ...]
+    selected: frozenset[str] = frozenset()
+
+    def changes(self, lines: tuple[Expense, ...]):
+        """Yield changed source schedules, marking any conflicting local edits."""
+        old, new, local = map(_schedules, (self.baseline, self.incoming, lines))
+        for key in sorted(old.keys() | new.keys()):
+            before, after, current = old.get(key, ()), new.get(key, ()), local.get(key, ())
+            if before != after and current != after:
+                yield key, current, after, current != before
+
+    def apply(self, lines: tuple[Expense, ...]) -> tuple[Expense, ...]:
+        """Apply checked changes only, preserving order for all untouched lines."""
+        kept = [line for line in lines if line.expense_id not in self.selected]
+        kept.extend(line for line in self.incoming if line.expense_id in self.selected)
+        return tuple(kept)
 
 
 @dataclass(frozen=True)

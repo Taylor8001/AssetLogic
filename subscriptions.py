@@ -1,7 +1,7 @@
 """Named-seat renewal decisions and scheduled charges for existing subscriptions."""
 
 from calendar import monthrange
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 
 from planning import Expense, Review, validate_date
@@ -29,6 +29,9 @@ class Subscription:
     notice_deadline: str
     effective_date: str
     confirmed: bool = False
+    # Loaded from earlier confirmed rows. Exclude it from proposal equality
+    # so confirmation checks the submitted fields against the saved proposal.
+    history: tuple["Subscription", ...] = field(default=(), compare=False, repr=False)
 
     def __post_init__(self):
         for field in ("usage_start", "usage_end", "renewal_date", "notice_deadline", "effective_date"):
@@ -63,12 +66,31 @@ class Subscription:
         """Count both endpoints of the observed usage window."""
         return (date.fromisoformat(self.usage_end) - date.fromisoformat(self.usage_start)).days + 1
 
+    def validate_successor(self, previous: "Subscription") -> None:
+        """Keep confirmed cycles in order, even while editing a later proposal."""
+        if self.renewal_date <= previous.renewal_date or self.effective_date <= previous.effective_date:
+            raise ValueError("Use a later renewal date and a later effective date than the last agreement.")
+        if previous.proposed_seats and self.purchased_seats != previous.proposed_seats:
+            raise ValueError(f"The last confirmed agreement has {previous.proposed_seats} seats.")
+        if not previous.proposed_seats and (self.action != "Renew" or not self.proposed_seats):
+            raise ValueError("To restart a cancelled subscription, choose Renew and enter a positive seat count.")
+
+    def _terms_on(self, day: date) -> tuple["Subscription", int]:
+        """Find the rate and seat count in effect, ignoring unconfirmed proposals."""
+        for terms in reversed((*self.history, self)):
+            if terms.confirmed and day.isoformat() >= terms.effective_date:
+                return terms, terms.proposed_seats
+        first = self.history[0] if self.history else self
+        return first, first.purchased_seats
+
     def seats_on(self, day: date) -> int:
         """Return the billable seat count on the given date."""
-        # Select an absolute count. A rerun never subtracts another reduction.
-        if self.confirmed and day.isoformat() >= self.effective_date:
-            return self.proposed_seats
-        return self.purchased_seats
+        return self._terms_on(day)[1]
+
+    def annual_cost_on(self, day: date) -> int | None:
+        """Annualize the agreement in effect on the selected date."""
+        terms, seats = self._terms_on(day)
+        return terms.annual_cost(seats)
 
     def annual_cost(self, seats: int) -> int | None:
         """Annualize a fixed seat count in cents for comparing renewal options.
@@ -81,9 +103,19 @@ class Subscription:
         return seats * self.unit_price_cents * (12 if self.billing_period == "Monthly" else 1)
 
     @property
+    def previous_cost_cents(self) -> int | None:
+        """Compare the proposal with the last confirmed rate, even before renewal."""
+        if not self.history:
+            return self.annual_cost(self.purchased_seats)
+        previous = self.history[-1]
+        return previous.annual_cost(previous.proposed_seats)
+
+    @property
     def savings_cents(self) -> int | None:
         """Return the annualized price difference, which can precede confirmation."""
-        return self.annual_cost(self.purchased_seats - self.proposed_seats)
+        before = self.previous_cost_cents
+        after = self.annual_cost(self.proposed_seats)
+        return None if before is None or after is None else before - after
 
     def bills(self, year: int) -> tuple[tuple[date, int, int | None], ...]:
         """Return (due date, seats, cents) for each date with billable seats.
@@ -92,15 +124,25 @@ class Subscription:
         due date uses the original renewal day, clamped for short months.
         Confirmed changes apply to whole bills on or after their effective date.
         """
-        renewal = date.fromisoformat(self.renewal_date)
-        months = range(1, 13) if self.billing_period == "Monthly" else (renewal.month,)
+        # Each confirmed agreement owns a non-overlapping interval. The first
+        # also describes the original seats and rate before the first renewal.
+        agreements = self.history
+        if self.confirmed or not agreements:
+            agreements = (*agreements, self)
         rows = []
-        for month in months:
-            due = date(year, month, min(renewal.day, monthrange(year, month)[1]))
-            seats = self.seats_on(due)
-            if seats:
-                cost = None if self.unit_price_cents is None else seats * self.unit_price_cents
-                rows.append((due, seats, cost))
+        for index, terms in enumerate(agreements):
+            renewal = date.fromisoformat(terms.renewal_date)
+            months = range(1, 13) if terms.billing_period == "Monthly" else (renewal.month,)
+            for month in months:
+                due = date(year, month, min(renewal.day, monthrange(year, month)[1]))
+                if index and due.isoformat() < terms.effective_date:
+                    continue
+                if index + 1 < len(agreements) and due.isoformat() >= agreements[index + 1].effective_date:
+                    continue
+                seats = terms.seats_on(due)
+                if seats:
+                    price = terms.unit_price_cents
+                    rows.append((due, seats, None if price is None else seats * price))
         return tuple(rows)
 
     def scheduled_cents(self, year: int) -> int | None:

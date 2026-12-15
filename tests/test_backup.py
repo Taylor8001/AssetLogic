@@ -94,6 +94,7 @@ class BackupTests(unittest.TestCase):
         temp = self.root / "bad.sqlite3"
         for statement in ["DROP TABLE reviews", "ALTER TABLE items ADD COLUMN unexpected TEXT",
                           "CREATE VIEW extra AS SELECT name FROM items",
+                          "UPDATE plan_revisions SET carry_baseline = 'broken'",
                           "UPDATE reviews SET item_id = 'unavailable'"]:
             temp.write_bytes(data)
             with closing(sqlite3.connect(temp)) as db, db:

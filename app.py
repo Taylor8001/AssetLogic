@@ -57,11 +57,11 @@ def finance_form(store: Storage, plan: PlanRevision) -> None:
     # Isolate unsaved values when Finance switches years or receives a new submission.
     key = f"cap_{plan.plan_id}_{plan.snapshot_id}"
     with st.form(key, enter_to_submit=False):
-        st.subheader("Return a spending cap to IT")
+        st.subheader("Return a spending cap to IT", icon=":material/payments:")
         st.text_input("Spending cap (USD, required)", placeholder="2,500.00", max_chars=32,
                       key=key + "_amount")
         st.text_input("Reason (optional)", key=key + "_reason")
-        st.caption("Return cap checks for changes first. A successful return advances the revision automatically.")
+        st.caption("We check for IT edits before saving. Returning a cap advances this year's revision.")
         form_actions("Return cap", "return_cap", return_cap, (store, plan, key), prefix=key + "_")
 
 
@@ -100,13 +100,13 @@ def submission_controls(store: Storage, plan: PlanRevision) -> None:
     if not confirm_submission(plan):
         return
     st.button(f"Request a new {plan.year} cap" if revised else f"Submit {plan.year} plan",
-              key="submit", type="secondary" if revised else "primary",
+              key="submit", type="secondary" if revised else "primary", icon=":material/send:",
               on_click=submit, args=(store, plan))
 
 
 def main():
     """Render the selected view and restrict plan edits to the latest revision."""
-    st.set_page_config(page_title="AssetLogic", layout="wide")
+    st.set_page_config(page_title="AssetLogic", page_icon=":material/layers:", layout="wide")
     navigation_style()
     store = Storage()
     # A restore can reuse IDs and revision numbers from a different dataset.
@@ -119,19 +119,19 @@ def main():
     if recovery:
         st.success("Backup restored. Your previous records are available in this recovery file.")
         st.code(recovery, language=None)
-    title, roles, actions = st.columns([3, 2, 1], vertical_alignment="center")
     # Guard callbacks run before the script. Recompute the guard every run so
     # successful saves, stale revisions and restores cannot leave a stuck editor.
     st.session_state.pop("unsaved_plan", None)
-    title.title("AssetLogic", anchor="assetlogic")
-    role = roles.segmented_control("Demo role", ["IT", "Finance"], required=True, default="IT",
-                                   key="demo_role", on_change=guard_plan, args=("demo_role",))
-    # A button click reruns the page. Always reread SQLite below, including on Refresh.
-    actions.button("Refresh", icon=":material/refresh:", key="refresh")
+    with st.container(horizontal=True, vertical_alignment="bottom"):
+        st.title("AssetLogic", anchor="assetlogic", icon=":material/layers:")
+        role = st.segmented_control("Demo role", ["IT", "Finance"], required=True, default="IT",
+                                    key="demo_role", on_change=guard_plan, args=("demo_role",))
+        # A button click reruns the page. Always reread SQLite below, including on Refresh.
+        st.button("Refresh", icon=":material/refresh:", key="refresh")
 
     if role == "IT":
         page = st.segmented_control("IT view", IT_VIEWS, required=True, key="it_view", wrap=True,
-                                    default="Priority queue",
+                                    default="Priority queue", width="stretch", label_visibility="collapsed",
                                     persist_state="session", on_change=guard_plan, args=("it_view",))
         if page == "Backup & restore":
             backup_panel(store)
@@ -165,6 +165,7 @@ def main():
         with controls:
             st.download_button(
                 "Download plan CSV", data=export_plan_csv(plan),
+                icon=":material/download:",
                 file_name=f"{plan.plan_id}-{revision}-{plan.state}-s{plan.snapshot_id}.csv",
                 mime="text/csv", on_click="ignore",
                 help=f"Includes all scheduled years. Totals and gaps cover {plan.year} only.",
@@ -188,15 +189,20 @@ def main():
 
 def plan_status(plan: PlanRevision, original: PlanRevision, role: str, latest: bool) -> None:
     """Identify the exact snapshot, submission and any Finance response."""
-    st.header(f"{plan.year} annual plan")
     superseded = plan.state == "submitted" and not latest
     status = "Superseded" if superseded else plan.state.capitalize()
     revision = f"Revision {plan.revision}" if plan.revision else "No revision yet"
-    st.caption(f"{plan.plan_id} · {revision} · {status}")
-    if plan.submitted_at:
-        stamp = datetime.fromisoformat(plan.submitted_at)
-        action = "Revised" if plan.state == "revised" else "Submitted"
-        st.caption(f"{action} by IT on {stamp:%Y-%m-%d at %H:%M:%S} UTC")
+    with st.container(horizontal=True, vertical_alignment="center"):
+        st.header(f"{plan.year} annual plan", icon=":material/calendar_month:", width="content")
+        st.caption(f"{plan.plan_id} · {revision} · {status}", width="content")
+    with st.container(horizontal=True, gap="medium"):
+        if plan.submitted_at:
+            stamp = datetime.fromisoformat(plan.submitted_at)
+            action = "Revised" if plan.state == "revised" else "Submitted"
+            st.caption(f"{action} by IT on {stamp:%Y-%m-%d at %H:%M:%S} UTC", width="content")
+        if plan.returned_at:
+            stamp = datetime.fromisoformat(plan.returned_at)
+            st.caption(f"Returned by Finance on {stamp:%Y-%m-%d at %H:%M:%S} UTC", width="content")
     if superseded:
         st.info("IT replaced this submission before a cap was returned. Its figures and CSV "
                 "show what was originally submitted.")
@@ -204,12 +210,11 @@ def plan_status(plan: PlanRevision, original: PlanRevision, role: str, latest: b
         st.success("Submitted to Finance. Awaiting a spending cap. " +
                    ("Switch to Finance to review it." if role == "IT" else "Review the totals before returning a cap."))
     elif plan.cap_cents is not None:
-        st.info(f"Finance returned a cap of {dollars(plan.cap_cents)} for revision {original.revision}.")
-        if plan.returned_at:
-            stamp = datetime.fromisoformat(plan.returned_at)
-            st.caption(f"Returned by Finance on {stamp:%Y-%m-%d at %H:%M:%S} UTC")
-        if plan.cap_reason:
-            st.text(f"Finance reason: {plan.cap_reason}")
+        with st.container(gap="xsmall"):
+            st.info(f"Finance returned a cap of {dollars(plan.cap_cents)} for revision {original.revision}.",
+                    icon=":material/account_balance_wallet:")
+            if plan.cap_reason:
+                st.text(f"Finance reason: {plan.cap_reason}")
 
 
 def plan_details(store: Storage, plan: PlanRevision, original: PlanRevision, latest: bool, role: str):
@@ -229,8 +234,12 @@ def plan_details(store: Storage, plan: PlanRevision, original: PlanRevision, lat
         edit_label, save_label = "Edit submission", "Resubmit to Finance"
     else:
         edit_label, save_label = "Revise selections", "Save changes"
-    editing = (latest and role == "IT" and plan.allows_changes
-               and st.toggle(edit_label, key=edit_key, on_change=guard_plan, args=(edit_key,)))
+    editable = latest and role == "IT" and plan.allows_changes
+    editing = editable and st.toggle(edit_label, key=edit_key, on_change=guard_plan, args=(edit_key,))
+    carry = store.carry_review(plan) if editable else None
+    if not editing and carry and any(carry.changes(plan.lines)):
+        st.info(f"Costs carried from {carry.source_year} have changed. "
+                f"Open {edit_label} to review them. Your saved figures are unchanged.")
     # Rebuild the preview on each rerun. Bind its lines and equipment versions
     # to the save button so IT saves exactly what was displayed.
     preview = plan
@@ -239,7 +248,7 @@ def plan_details(store: Storage, plan: PlanRevision, original: PlanRevision, lat
         if pending:
             st.caption("Finance sees the saved submission until you resubmit. "
                        "The previous figures stay in history and the revision stays the same.")
-        preview, versions = edit_selections(store, plan)
+        preview, versions, carry = edit_selections(store, plan, carry)
         if preview != plan:
             st.session_state.unsaved_plan = {
                 "demo_role": "IT", "it_view": "Annual plan", "plan_year": str(plan.year),
@@ -258,7 +267,8 @@ def plan_details(store: Storage, plan: PlanRevision, original: PlanRevision, lat
         ready = preview != plan and (not pending or confirm_submission(preview))
         with st.container(horizontal=True):
             st.button(save_label, key="save_revision", type="primary", disabled=not ready,
-                      on_click=save_revision, args=(store, preview, versions))
+                      icon=":material/send:" if pending else ":material/save:",
+                      on_click=save_revision, args=(store, preview, versions, carry))
             st.button("Discard changes" if preview != plan else "Cancel", key="discard_plan",
                       on_click=discard_plan, args=(edit_key,))
     elif latest and role == "IT" and not pending:

@@ -1,3 +1,3 @@
-item_id,name,category,vendor,location,department,responsible_person,purchase_date,purchase_price_usd,replacement_cost_usd,condition,lifecycle_status,warranty_end,support_end,planned_replacement_date
-TAB-101,Receiving tablet,Tablet,Example Devices,"Dock A, Chicago",Receiving,Alex,2024-02-29,0.00,425.50,Good,Active,2027-02-28,2028-05-31,2028-06-01
-SW-102,Office switch,Switch,Demo Networks,Main office,IT,Sam,2025-06-01,,0.00,Good,Active,,2029-05-31,
+item_id,name,category,vendor,location,department,responsible_person,purchase_date,purchase_price_usd,replacement_cost_usd,condition,lifecycle_status,warranty_end,support_end,planned_replacement_date,lifespan_years
+TAB-101,Receiving tablet,Tablet,Example Devices,"Dock A, Chicago",Receiving,Alex,2024-02-29,0.00,425.50,Good,Active,2027-02-28,2028-05-31,2028-06-01,4
+SW-102,Office switch,Switch,Demo Networks,Main office,IT,Sam,2025-06-01,,0.00,Good,Active,,2029-05-31,,
