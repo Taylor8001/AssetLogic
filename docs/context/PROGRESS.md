@@ -56,6 +56,10 @@ Automated checks also covered [queue navigation](../evidence/P3-priority-queue.m
 - **Worth comparing.** Prioritize reliable offline startup and data integrity. Compare queue navigation and review history, replacement forecasts, seat savings, acquisition links, revision clarity, stale-save handling, CSV reconciliation and recovery. Weigh usability, integration risk and how easily the team can explain the code.
 - **P6 and submission.** After integration, repeat T1–T7 on the final build, verify a clean install and signed-out public download, then prepare final evidence, memos, individual contribution notes and the presentation. See [CAPSTONE.md](CAPSTONE.md).
 
+### December 15, 2026 | Public download verified
+
+Taylor merged Mine into main and made the repository public. Signed-out checks returned HTTP 200 for the homepage, Mine and the main ZIP. GitHub confirmed main as default. All 84 archived files matched commit `e1badfa` byte for byte. The local Canvas PDF now links to the homepage. Pages 2–7 rendered identically. This edit followed the download check.
+
 ## Candidate log
 
 Earlier two-computer plans and pending checks below are historical. The current [T7](REQUIREMENTS.md#p5-demonstration-history-and-tests--each-build-and-final-release) uses one computer. Preserve past results when recording the date, author, task, evidence, human review and next step.
